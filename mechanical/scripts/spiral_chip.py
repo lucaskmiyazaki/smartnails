@@ -24,6 +24,7 @@ class Params:
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24
     front_connect_right: bool = True  # front channel joins spiral on +X side
+    front_fillet: float = 1.5    # round on the top front edge (0 = off)
 
 
 def curvature(x, p):
@@ -111,6 +112,18 @@ def make_flat_chip(p):
     ext=front_extension(p)
     body=cq.Solid.makeBox(p.nail_w,p.nail_l+ext,p.nail_h,cq.Vector(0,-ext,0))
 
+    # Round (fillet) on the top front edge (y=-ext, z=nail_h), axis along X.
+    R=p.front_fillet
+    fy,fz=-ext+R,p.nail_h-R            # fillet arc center in YZ
+    if R>0:
+        if R-t>w or R>p.nail_h-t:
+            raise ValueError('front_fillet too large for the front channel')
+        e=0.1
+        corner=cq.Solid.makeBox(p.nail_w+2*e,R+e,R+e,cq.Vector(-e,-ext-e,fz))
+        arc=cq.Solid.makeCylinder(R,p.nail_w+4*e,cq.Vector(-2*e,fy,fz),
+                                  cq.Vector(1,0,0))
+        body=body.cut(corner.cut(arc))
+
     # Union rectangular channels as planar B-Rep solids.
     front,connector,hole_xy=make_front_path(p)
     if p.hole_diameter>w:
@@ -126,6 +139,16 @@ def make_flat_chip(p):
         raise RuntimeError('Channel cavity itself is not one valid solid')
     body=body.cut(channel)
 
+    # Keep the wall >= wall_th under the fillet: give the front channel's
+    # top-front edge a concentric round of radius R - t (offset surface).
+    if R>t:
+        xa=min(front[0][0],front[1][0])-r; xb=max(front[0][0],front[1][0])+r
+        ri=R-t
+        fill=cq.Solid.makeBox(xb-xa,ri,ri,cq.Vector(xa,-ext+t,fz))
+        inner=cq.Solid.makeCylinder(ri,xb-xa+0.2,cq.Vector(xa-0.1,fy,fz),
+                                    cq.Vector(1,0,0))
+        body=body.fuse(fill.cut(inner)).clean()
+
     # Reservoir (not merged with the channel until the valve cut).
     res=cq.Solid.makeBox(p.nail_w-2*t,p.reservoir_w,p.nail_h-2*t,
                          cq.Vector(t,ry,t))
@@ -139,8 +162,11 @@ def make_flat_chip(p):
 
     # Inlet hole through the top wall at the free end of the front channel.
     hx,hy=hole_xy
-    hole=cq.Solid.makeCylinder(p.hole_diameter/2,t+0.2,
-        cq.Vector(hx,hy,p.nail_h-t-0.1),cq.Vector(0,0,1))
+    # Drill from above the top down to channel mid-height; below the ceiling
+    # the cylinder lies inside the channel, so it only clears the wall
+    # (needed because the fillet lowers the ceiling near the front).
+    hole=cq.Solid.makeCylinder(p.hole_diameter/2,p.nail_h/2+0.1,
+        cq.Vector(hx,hy,p.nail_h/2),cq.Vector(0,0,1))
     body=body.cut(hole)
 
     # Vertical outlet through bottom wall only, at center of spiral.
