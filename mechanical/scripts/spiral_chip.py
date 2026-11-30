@@ -16,12 +16,14 @@ class Params:
     channel_w: float = 1.25
     reservoir_w: float = 6.0
     valve1_diameter: float = 0.65
-    valve2_diameter: float = 0.65
+    valve2_diameter: float = 0.8
+    hole_diameter: float = 0.7   # top inlet hole on the front channel
     electrode_diameter: float = 0.85
     electrode_distance: float = 9.0
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24
+    front_connect_right: bool = True  # front channel joins spiral on +X side
 
 
 def curvature(x, p):
@@ -83,17 +85,38 @@ def make_spiral_path(p):
     return endings[-1], reservoir_y
 
 
+def front_extension(p):
+    """Extra length added at the front (y<0): one channel plus its outer wall."""
+    return p.channel_w+p.wall_th
+
+
+def make_front_path(p):
+    """Front channel centerline, parallel to the spiral's outer leg (y=yt).
+    Returns (channel_path, connector_path, hole_xy)."""
+    pitch=p.wall_th+p.channel_w
+    xl=p.wall_th+p.channel_w/2
+    xr=p.nail_w-xl
+    yt=xl                      # spiral outer leg centerline
+    yf=yt-pitch                # front channel centerline
+    xc,xh=(xr,xl) if p.front_connect_right else (xl,xr)
+    return [(xh,yf),(xc,yf)], [(xc,yf),(xc,yt)], (xh,yf)
+
+
 def make_flat_chip(p):
     """Construct all continuous cavities before any curvature operation."""
     path,ry=make_spiral_path(p)
     w=p.channel_w; r=w/2; t=p.wall_th
     if p.nail_h<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
-    body=cq.Solid.makeBox(p.nail_w,p.nail_l,p.nail_h,cq.Vector(0,0,0))
+    ext=front_extension(p)
+    body=cq.Solid.makeBox(p.nail_w,p.nail_l+ext,p.nail_h,cq.Vector(0,-ext,0))
 
     # Union rectangular channels as planar B-Rep solids.
+    front,connector,hole_xy=make_front_path(p)
+    if p.hole_diameter>w:
+        raise ValueError('hole_diameter must not exceed channel_w')
     channel=None
-    for a,b in zip(path,path[1:]):
+    for a,b in [*zip(path,path[1:]),tuple(front),tuple(connector)]:
         x0=min(a[0],b[0])-r;y0=min(a[1],b[1])-r
         dx=abs(a[0]-b[0])+w;dy=abs(a[1]-b[1])+w
         leg=cq.Solid.makeBox(dx,dy,p.nail_h-2*t,cq.Vector(x0,y0,t))
@@ -113,6 +136,12 @@ def make_flat_chip(p):
     valve1=cq.Solid.makeCylinder(p.valve1_diameter/2,ry+0.2-sy,
         cq.Vector(sx,sy,p.nail_h-t-p.valve1_diameter/2),cq.Vector(0,1,0))
     body=body.cut(valve1)
+
+    # Inlet hole through the top wall at the free end of the front channel.
+    hx,hy=hole_xy
+    hole=cq.Solid.makeCylinder(p.hole_diameter/2,t+0.2,
+        cq.Vector(hx,hy,p.nail_h-t-0.1),cq.Vector(0,0,1))
+    body=body.cut(hole)
 
     # Vertical outlet through bottom wall only, at center of spiral.
     ex,ey=path[-1]
@@ -169,8 +198,9 @@ def bend_by_vertical_sections(flat,p):
     for i in range(n):
         x0=p.nail_w*i/n
         x1=p.nail_w*(i+1)/n
-        slab=cq.Solid.makeBox(x1-x0,p.nail_l+10,p.nail_h+10,
-                              cq.Vector(x0,-3,-3))
+        ext=front_extension(p)
+        slab=cq.Solid.makeBox(x1-x0,p.nail_l+ext+10,p.nail_h+10,
+                              cq.Vector(x0,-ext-3,-3))
         part=flat.intersect(slab)
         if not part.Solids(): continue
         z0=curvature(x0,p);z1=curvature(x1,p)
@@ -196,8 +226,10 @@ def check_real_step(filepath,p,path):
     if not imported.isValid() or len(imported.Solids())!=1:
         raise RuntimeError('Reimported STEP not a single valid solid')
     blocked=[]
+    front,connector,_=make_front_path(p)
+    segments=[*zip(path,path[1:]),tuple(front),tuple(connector)]
     # Test several interior samples of each segment, not just geometry metadata.
-    for i,(a,b) in enumerate(zip(path,path[1:])):
+    for i,(a,b) in enumerate(segments):
         for fraction in (0.25,0.50,0.75):
             x=a[0]+(b[0]-a[0])*fraction
             y=a[1]+(b[1]-a[1])*fraction
@@ -219,5 +251,5 @@ cq.exporters.export(curved,str(output))
 reimported=check_real_step(output,p,path)
 print('STEP VERIFIED:',output)
 print('Solid valid:',reimported.isValid(), 'solid count:',len(reimported.Solids()))
-print('Spiral path segments:',len(path)-1)
-print('Checked cavity samples:',3*(len(path)-1))
+print('Spiral path segments:',len(path)-1,'+ front channel + connector')
+print('Checked cavity samples:',3*(len(path)+1))
