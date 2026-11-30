@@ -10,12 +10,12 @@ import cadquery as cq
 @dataclass
 class Params:
     nail_w: float = 15.0
-    nail_l: float = 23.0
+    nail_l: float = 21.0
     nail_h: float = 4.0
     wall_th: float = 0.60
     channel_w: float = 1.25
     reservoir_w: float = 6.0
-    valve1_diameter: float = 0.50
+    valve1_diameter: float = 0.65
     valve2_diameter: float = 0.65
     electrode_diameter: float = 0.85
     electrode_distance: float = 9.0
@@ -132,13 +132,20 @@ def make_flat_chip(p):
         body=body.fuse(cq.Solid.makeBox(side,side,height,
              cq.Vector(x-side/2,p.nail_l,p.nail_h-height)))
 
-    # Electrode bores, 45 degrees in YZ.
+    # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
+    # through the reservoir's inner wall (y = nail_l - t) instead of running
+    # to the reservoir center, so it never reaches the bottom wall.
+    re=p.electrode_diameter/2
     for x in centers:
         y0=p.nail_l+side/2
-        yend=ry+p.reservoir_w/2
+        res_face=p.nail_l-t
+        # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
+        yend=res_face-re/math.sqrt(2)-p.electrode_diameter/2
         dy=y0-yend
-        if p.nail_h-dy < t+p.electrode_diameter/2:
+        if p.nail_h-dy-re/math.sqrt(2) < t:
             raise ValueError('45-degree hole would penetrate the bottom wall')
+        if p.nail_h-(y0-res_face)+re*math.sqrt(2) > p.nail_h-t:
+            raise ValueError('Electrode bore enters above the reservoir ceiling')
         direction=cq.Vector(0,-1,-1).normalized()
         extra=3*p.electrode_diameter
         origin=cq.Vector(x,y0,p.nail_h)-direction.multiply(extra)
