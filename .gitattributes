@@ -1,0 +1,9 @@
+# KiCad writes LF line endings; keep them as-is on every platform
+*.kicad_pro  text eol=lf
+*.kicad_sch  text eol=lf
+*.kicad_pcb  text eol=lf
+*.kicad_mod  text eol=lf
+*.kicad_sym  text eol=lf
+*.kicad_dru  text eol=lf
+fp-lib-table text eol=lf
+sym-lib-table text eol=lf

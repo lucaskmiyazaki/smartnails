@@ -1,0 +1,209 @@
+(footprint "R_Axial_BentFlat_SMD_P10.16mm"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "Axial through-hole resistor (e.g. 1/4 W, body <= 7.2 x 2.6 mm) lying flat, leads bent onto 2 pads 10.16 mm apart.")
+	(property "Reference" "REF**"
+		(at 0 0 0)
+		(layer "F.SilkS")
+		(uuid "717591b9-4f18-420c-8ce0-4b7b6c9f29be")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "R_Axial_BentFlat_SMD_P10.16mm"
+		(at 0 3 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "d8ab0714-905f-4c65-b6ce-a3cbc8cb4b21")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "20247e3f-a9d8-4431-b787-dc297e61c7a7")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "326f7fbc-330f-4d6d-a717-79561c22c122")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -3.6 -1.3)
+		(end 3.6 -1.3)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "83882fd6-015e-4e4e-b738-e28e73842915")
+	)
+	(fp_line
+		(start -3.6 1.3)
+		(end -3.6 -1.3)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "70bb2854-8920-48e6-abc5-5419029e5e88")
+	)
+	(fp_line
+		(start 3.6 -1.3)
+		(end 3.6 1.3)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "fddbb756-6d24-4576-8929-bb731b0b5de4")
+	)
+	(fp_line
+		(start 3.6 1.3)
+		(end -3.6 1.3)
+		(stroke
+			(width 0.12)
+			(type default)
+		)
+		(layer "F.SilkS")
+		(uuid "88e80bf5-2236-4c94-bac5-1d39b5219de7")
+	)
+	(fp_line
+		(start -6.1 -1.55)
+		(end 6.1 -1.55)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "3b8ab0e0-8b93-4823-b5fd-ab9ee04255df")
+	)
+	(fp_line
+		(start -6.1 1.55)
+		(end -6.1 -1.55)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "029b0432-65bf-4f43-a04a-e20c72351f6a")
+	)
+	(fp_line
+		(start 6.1 -1.55)
+		(end 6.1 1.55)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "e50c052c-fe25-4015-b2e4-c7d94a374723")
+	)
+	(fp_line
+		(start 6.1 1.55)
+		(end -6.1 1.55)
+		(stroke
+			(width 0.05)
+			(type default)
+		)
+		(layer "F.CrtYd")
+		(uuid "a00705bc-7791-441f-957d-da3d938643fb")
+	)
+	(fp_line
+		(start -4.28 0)
+		(end -3.6 0)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "f3514fc6-0601-44b4-a13a-53b6e723da9a")
+	)
+	(fp_line
+		(start -3.6 -1.3)
+		(end 3.6 -1.3)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "c9c6f5f8-3898-4674-aaf8-7d1ede8c086b")
+	)
+	(fp_line
+		(start -3.6 1.3)
+		(end -3.6 -1.3)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "280b5320-4f48-4944-8e77-b8f78581db79")
+	)
+	(fp_line
+		(start 3.6 -1.3)
+		(end 3.6 1.3)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "9c940405-50b7-42f3-aec2-1af72126699f")
+	)
+	(fp_line
+		(start 3.6 0)
+		(end 4.28 0)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "97f684b5-cb33-4250-b25e-2f4fb0bede6f")
+	)
+	(fp_line
+		(start 3.6 1.3)
+		(end -3.6 1.3)
+		(stroke
+			(width 0.1)
+			(type default)
+		)
+		(layer "F.Fab")
+		(uuid "6930540c-2193-487d-88c6-1d7f82ee261c")
+	)
+	(pad "1" smd roundrect
+		(at -5.08 0)
+		(size 1.6 1.6)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.2)
+		(uuid "91d60d24-5073-4a92-a650-e72735117ac4")
+	)
+	(pad "2" smd roundrect
+		(at 5.08 0)
+		(size 1.6 1.6)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.2)
+		(uuid "53c930ad-b379-4e1e-a4c8-ee1ea0fc2ff4")
+	)
+	(embedded_fonts no)
+)

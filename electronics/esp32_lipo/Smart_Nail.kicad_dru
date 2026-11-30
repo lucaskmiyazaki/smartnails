@@ -1,4 +1,12 @@
 (version 1)
-# XIAO castellated pads reach 0.4 mm from the board edge; allow 0.3 mm copper-to-edge.
+# Single-sided, hand-made friendly board: keep copper 0.3 mm apart and from the edge.
 (rule "edge clearance"
   (constraint edge_clearance (min 0.3mm)))
+(rule "diy clearance"
+  (condition "A.Type != 'Text' && B.Type != 'Text'")
+  (layer "B.Cu")
+  (constraint clearance (min 0.3mm)))
+(rule "single sided"
+  (layer "F.Cu")
+  (condition "A.Type == 'Track' || A.Type == 'Via' || A.Type == 'Zone'")
+  (constraint disallow track via zone))

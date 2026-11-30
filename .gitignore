@@ -17,6 +17,7 @@ Thumbs.db
 .vscode/
 
 # KiCad temporary / per-user files
+.history/
 *.lck
 *-backups/
 fp-info-cache
