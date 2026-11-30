@@ -3,11 +3,14 @@
 ## Structure
 
 ```
-mechanical/
-  scripts/   Python (CadQuery) scripts that generate the 3D models
-  output/    Generated models (STL/STEP) — git-ignored, regenerate locally
-electronics/ Schematics, PCB, BOM
-firmware/    Microcontroller code
+mechanical/                One folder per component
+  electrolysis_pump/
+    scripts/               CadQuery scripts that generate the 3D models
+    output/                Generated models (STL/STEP), git-ignored
+electronics/               One folder per hardware version
+  esp32_lipo/              XIAO ESP32-C3 + 3.7 V LiPo (KiCad)
+  an54lv15_coin/           AN54LV15 + 3 V coin cell (KiCad), not started
+firmware/                  Microcontroller code
 ```
 
 ## Generating 3D models
@@ -16,7 +19,8 @@ Requires [CadQuery](https://cadquery.readthedocs.io/):
 
 ```
 pip install cadquery
-python mechanical/scripts/spiral_chip.py
+python mechanical/electrolysis_pump/scripts/spiral_chip.py
+python mechanical/electrolysis_pump/scripts/serpentine_chip.py
 ```
 
-Outputs are written to `mechanical/output/` regardless of the current working directory.
+Each script writes to its component's `output/` folder, wherever you run it from.

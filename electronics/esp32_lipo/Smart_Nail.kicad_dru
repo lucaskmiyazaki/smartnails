@@ -1,0 +1,4 @@
+(version 1)
+# XIAO castellated pads reach 0.4 mm from the board edge; allow 0.3 mm copper-to-edge.
+(rule "edge clearance"
+  (constraint edge_clearance (min 0.3mm)))

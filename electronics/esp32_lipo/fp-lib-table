@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "SmartNail")(type "KiCad")(uri "${KIPRJMOD}/SmartNail.pretty")(options "")(descr "Smart Nail project footprints"))
+)

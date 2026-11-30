@@ -1,5 +1,5 @@
-# Generated 3D models (regenerate with scripts in mechanical/scripts/)
-mechanical/output/
+# Generated 3D models (regenerate with each component's scripts/)
+mechanical/**/output/
 *.stl
 *.step
 *.stp
@@ -15,3 +15,9 @@ venv/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# KiCad temporary / per-user files
+*.lck
+*-backups/
+fp-info-cache
+*.kicad_prl
