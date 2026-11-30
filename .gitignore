@@ -1,0 +1,17 @@
+# Generated 3D models (regenerate with scripts in mechanical/scripts/)
+mechanical/output/
+*.stl
+*.step
+*.stp
+*.3mf
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
