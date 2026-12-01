@@ -4,7 +4,7 @@
 
 ```
 mechanical/                One folder per component
-  electrolysis_pump/
+  electrolysis_pump/       Spiral-chip pump (README: dimensions, print settings, SOP)
     scripts/               CadQuery scripts that generate the 3D models
     output/                Generated models (STL/STEP), git-ignored
   cr1220_battery_holder/   Bayonet holder for a CR1220 coin cell (coin-cell version)
