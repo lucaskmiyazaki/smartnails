@@ -12,20 +12,21 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 
 | Feature | Value |
 |---|---|
-| Body (W × L × H) | 15.0 (max) × 22.85 × 4.0, arched 1.75 across the width (total height 5.75) |
-| Nail outline (top view) | 13.0 wide at the back, widest (15.0) 8.0 from the tip, flat 13.5 tip; corners rounded R 1.0 (tip) / R 0.6 (back) |
+| Body (W × L × H) | 15.0 (max) × 26.0 × 4.0, arched 1.75 across the width (total height 5.75) |
+| Nail outline (top view) | 13.0 wide at the back, widest (15.0) 11.0 from the tip end, flat 13.5 tip; corners rounded R 1.0 (tip) / R 0.6 (back) |
 | Electrode (back) wall | outward arc, 1.2 sagitta (`back_curvature`) |
-| Electrode blocks | protrude 2.05 at the back; total length 24.9 |
+| Tip | 5.0 long including the refill channel (`tip_l`); top stays flat, bottom rises smoothly so it thins from 4.0 to 1.5 (`tip_h`), starting 6.5 from the tip end (`taper_l`), before the refill channel |
+| Electrode blocks | protrude 2.05 at the back; total length 28.05 |
 | Walls / roof / floor | 0.60 |
 | Channels (spiral + refill) | 1.25 wide × 2.80 high |
-| Spiral (liquid store) | follows the outline; ~103 mm long, ~360 µL |
-| Refill channel | runs along the front edge, ~40 µL; joins the spiral's outer loop on the right |
+| Spiral (liquid store) | follows the outline; ~103 mm long, ~361 µL |
+| Refill channel | runs along the front of the spiral, ~42 µL, floor follows the tip taper; joins the spiral's outer loop on the right |
 | Electrolysis reservoir | follows the outline, 6.0 deep at the center × 2.8, ~196 µL |
 | Valve 1 (reservoir → spiral) | Ø 0.65, near the reservoir roof, on the refill-hole side |
 | Exit hole (spiral centre, underside) | Ø 0.80 |
 | Refill hole (top, front corner) | Ø 0.70 |
 | Electrode holes | Ø 0.85 at 45°, 9.0 apart |
-| Front top edge | rounded, R 1.5 |
+| Tip end top edge | rounded, R 1.0 |
 
 ## Print settings (transparent resin)
 

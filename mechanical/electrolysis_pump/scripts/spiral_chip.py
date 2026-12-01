@@ -23,8 +23,11 @@ class Params:
     nail_l: float = 21.0         # back apex (center of back arc) at y = nail_l
     nail_h: float = 4.0
     back_w: float = 13.0         # width at the back corners
-    tip_w: float = 13.5          # width of the flat tip
-    widest_from_tip: float = 8.0 # distance from tip to widest point
+    tip_w: float = 11          # width of the flat tip
+    widest_from_tip: float = 11.0 # distance from tip end to widest point
+    tip_l: float = 4.0           # tip length from the spiral front (y=0), refill channel included
+    tip_h: float = 2           # thickness at the tip end
+    taper_l: float = 6.5         # bottom starts rising this far back from the tip end
     back_curvature: float = 1.2  # sagitta of the back (electrode) wall arc, 0 = straight
     tip_corner_r: float = 1.0    # 2D round on the tip corners (0 = off)
     back_corner_r: float = 0.6   # 2D round on the back corners (0 = off)
@@ -40,7 +43,7 @@ class Params:
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24
     front_connect_right: bool = True  # front channel joins spiral on +X side
-    front_fillet: float = 1.5    # round on the top front edge (0 = off)
+    front_fillet: float = 1.0    # round on the top edge of the tip end (0 = off)
 
 
 def curvature(x, p):
@@ -51,15 +54,50 @@ def curvature(x, p):
 
 
 def front_extension(p):
-    """Extra length added at the front (y<0): one channel plus its outer wall."""
+    """Length the refill channel needs in front of y=0: channel plus outer wall."""
     return p.channel_w+p.wall_th
+
+
+def tip_y(p):
+    """Y of the tip end. The tip (refill channel included) spans -tip_l..0."""
+    if p.tip_l<front_extension(p)-1e-9:
+        raise ValueError('tip_l must fit the refill channel and its wall')
+    return -p.tip_l
+
+
+def bottom_curve(p, n=40):
+    """Bottom surface (y, z) of the thinning tip, from the taper start to the
+    tip end. Cosine ease: zero slope at both ends. Top stays flat."""
+    y1=tip_y(p); y0=y1+p.taper_l
+    if p.taper_l<=0 or not (0<p.tip_h<=p.nail_h):
+        raise ValueError('Invalid taper_l / tip_h')
+    rise=p.nail_h-p.tip_h
+    return [(float(y),rise*(1-math.cos(math.pi*(y0-y)/(y0-y1)))/2)
+            for y in np.linspace(y0,y1,n)]
+
+
+def offset_curve(pts, d):
+    """Offset a bottom curve (y descending, z) upward by d along its normal."""
+    a=np.array(pts)
+    tg=np.gradient(a,axis=0)
+    tg/=np.linalg.norm(tg,axis=1)[:,None]
+    nrm=np.stack([-tg[:,1],tg[:,0]],axis=1)
+    nrm*=np.where(nrm[:,1]>0,1,-1)[:,None]
+    return [tuple(q) for q in a+d*nrm]
+
+
+def floor_z(y, p):
+    """Channel floor height at y: wall_th above the (rising) bottom."""
+    fl=offset_curve(bottom_curve(p),p.wall_th)[::-1]   # ascending y
+    if y>=fl[-1][0]: return p.wall_th
+    return float(np.interp(y,[q[0] for q in fl],[q[1] for q in fl]))
 
 
 # ---------------------------------------------------------------- outline
 
 def half_width(y, p):
     """Half width of the nail sides at y (zero slope at the widest point)."""
-    y_tip=-front_extension(p)
+    y_tip=tip_y(p)
     y_bc=p.nail_l-p.back_curvature
     y_m=y_tip+p.widest_from_tip
     hm,ht,hb=p.nail_w/2,p.tip_w/2,p.back_w/2
@@ -84,7 +122,7 @@ def back_y(x, p, inset=0.0):
 def make_outline(p):
     """Nail outline as a CadQuery face (CCW) and a shapely polygon."""
     cx=p.nail_w/2
-    y_tip=-front_extension(p)
+    y_tip=tip_y(p)
     y_bc=p.nail_l-p.back_curvature
     if not (y_tip<y_tip+p.widest_from_tip<y_bc):
         raise ValueError('widest_from_tip must lie inside the nail length')
@@ -304,17 +342,34 @@ def make_flat_chip(p):
     if p.nail_h<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
     ext=front_extension(p)
+    yT=tip_y(p)
+    solid_tip=p.tip_l-ext              # solid length in front of the refill channel
     shape=cq.Solid.extrudeLinear(face,cq.Vector(0,0,p.nail_h))
     body=shape
 
-    # Round (fillet) on the top front edge (y=-ext, z=nail_h), axis along X.
+    # Tip thins from the bottom: cut everything below the bottom curve
+    # (YZ profile swept along X). The top face stays flat.
+    curve=bottom_curve(p)
+    y0=curve[0][0]
+    bottom_cut=(cq.Workplane('YZ',origin=(-1,0,0)).moveTo(*curve[0])
+                .spline(curve[1:],includeCurrent=True)
+                .lineTo(yT-1,curve[-1][1]).lineTo(yT-1,-1).lineTo(y0,-1)
+                .close().extrude(p.nail_w+2).val())
+    body=body.cut(bottom_cut)
+
+    # Round (fillet) on the top edge of the tip end (y=yT, z=nail_h), axis X.
     R=p.front_fillet
-    fy,fz=-ext+R,p.nail_h-R            # fillet arc center in YZ
+    fy,fz=yT+R,p.nail_h-R              # fillet arc center in YZ
     if R>0:
-        if R-t>w or R>p.nail_h-t:
-            raise ValueError('front_fillet too large for the front channel')
+        if R>=p.tip_h:
+            raise ValueError('front_fillet must be smaller than tip_h')
+        if solid_tip<=1e-9:
+            if R-t>w or R>p.nail_h-t:
+                raise ValueError('front_fillet too large for the front channel')
+        elif yT+R>-w:
+            raise ValueError('front_fillet reaches the refill channel; lengthen tip_l')
         e=0.1
-        corner=cq.Solid.makeBox(p.nail_w+2*e,R+e,R+e,cq.Vector(-e,-ext-e,fz))
+        corner=cq.Solid.makeBox(p.nail_w+2*e,R+e,R+e,cq.Vector(-e,yT-e,fz))
         arc=cq.Solid.makeCylinder(R,p.nail_w+4*e,cq.Vector(-2*e,fy,fz),
                                   cq.Vector(1,0,0))
         body=body.cut(corner.cut(arc))
@@ -340,16 +395,29 @@ def make_flat_chip(p):
         raise ValueError('hole_diameter must not exceed channel_w')
     chan_poly=make_channel_polygon(p,outline,path)
     channel=prism(chan_poly,t,p.nail_h-2*t)
+    # Floors follow the rising bottom, staying wall_th thick (normal).
+    fl=offset_curve(curve,t)
+    ymin=min(q[1] for q in chan_poly.exterior.coords)
+    open_h=p.nail_h-t-floor_z(ymin,p)
+    if open_h<0.5*(p.nail_h-2*t):
+        raise ValueError(f'Refill channel too shallow over the taper ({open_h:.2f} mm)')
+    if path[-1][1]-p.valve2_diameter/2<y0:
+        raise ValueError('Exit hole lies in the taper; shorten taper_l')
+    floor_cut=(cq.Workplane('YZ',origin=(-1,0,0))
+               .polyline([(y0+0.5,t)]+fl)
+               .lineTo(yT-1,fl[-1][1]).lineTo(yT-1,-1).lineTo(y0+0.5,-1)
+               .close().extrude(p.nail_w+2).val())
+    channel=channel.cut(floor_cut)
     if not channel.isValid():
         raise RuntimeError('Channel cavity itself is not one valid solid')
     body=body.cut(channel)
 
     # Keep the wall >= wall_th under the fillet: give the front channel's
     # top-front edge a concentric round of radius R - t (offset surface).
-    if R>t:
+    if R>t and solid_tip<=1e-9:
         xa=min(front[0][0],front[1][0])-r; xb=max(front[0][0],front[1][0])+r
         ri=R-t
-        fill=cq.Solid.makeBox(xb-xa,ri,ri,cq.Vector(xa,-ext+t,fz))
+        fill=cq.Solid.makeBox(xb-xa,ri,ri,cq.Vector(xa,yT+t,fz))
         inner=cq.Solid.makeCylinder(ri,xb-xa+0.2,cq.Vector(xa-0.1,fy,fz),
                                     cq.Vector(1,0,0))
         body=body.fuse(fill.cut(inner).intersect(shape)).clean()
@@ -370,8 +438,9 @@ def make_flat_chip(p):
     # Drill from above the top down to channel mid-height; below the ceiling
     # the cylinder lies inside the channel, so it only clears the wall
     # (needed because the fillet lowers the ceiling near the front).
-    hole=cq.Solid.makeCylinder(p.hole_diameter/2,p.nail_h/2+0.1,
-        cq.Vector(hx,hy,p.nail_h/2),cq.Vector(0,0,1))
+    zm=(floor_z(hy,p)+p.nail_h-t)/2
+    hole=cq.Solid.makeCylinder(p.hole_diameter/2,p.nail_h-zm+0.1,
+        cq.Vector(hx,hy,zm),cq.Vector(0,0,1))
     body=body.cut(hole)
 
     # Vertical outlet through bottom wall only, at center of spiral.
@@ -421,9 +490,9 @@ def bend_by_vertical_sections(flat,p):
     for i in range(n):
         x0=p.nail_w*i/n
         x1=p.nail_w*(i+1)/n
-        ext=front_extension(p)
-        slab=cq.Solid.makeBox(x1-x0,p.nail_l+ext+10,p.nail_h+10,
-                              cq.Vector(x0,-ext-3,-3))
+        yT=tip_y(p)
+        slab=cq.Solid.makeBox(x1-x0,p.nail_l-yT+10,p.nail_h+10,
+                              cq.Vector(x0,yT-3,-3))
         part=flat.intersect(slab)
         if not part.Solids(): continue
         z0=curvature(x0,p);z1=curvature(x1,p)
@@ -456,7 +525,8 @@ def check_real_step(filepath,p,path,outline):
         samples+=[ls.interpolate((j+0.5)/n,normalized=True) for j in range(n)]
     blocked=[]
     for q in samples:
-        z=p.nail_h/2+curvature(q.x,p)
+        # Mid-height between the local floor and the ceiling.
+        z=(floor_z(q.y,p)+p.nail_h-p.wall_th)/2+curvature(q.x,p)
         if imported.isInside(cq.Vector(q.x,q.y,z),1e-4):
             blocked.append((round(q.x,3),round(q.y,3)))
     if blocked:
