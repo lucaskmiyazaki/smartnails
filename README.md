@@ -11,7 +11,8 @@ mechanical/                One folder per component
     scripts/
     output/
 electronics/               One folder per hardware version
-  esp32_lipo/              XIAO ESP32-C3 + 3.7 V LiPo (KiCad)
+  shopping_list.csv        BOM / shopping list (parts + PCB-making supplies)
+  esp32_lipo/              XIAO ESP32-C3 + 3.7 V LiPo (KiCad + PCB-making SOP)
   an54lv15_coin/           AN54LV15 + 3 V coin cell (KiCad), not started
 firmware/                  Microcontroller code
 ```

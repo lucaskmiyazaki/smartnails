@@ -1,0 +1,19 @@
+Item,Link (Amazon preferably),Qty,Unit price (USD),Already have,Subtotal (USD),Notes/specification
+Copper-clad polyimide flex laminate,https://www.amazon.com/dp/B0HQ4ZHVSV,1,$57.00,Yes,$0.00,"Single-sided, 18 µm copper; 25–50 µm polyimide; avoid adhesive copper tape. May need specialty supplier."
+Negative dry-film photoresist,https://www.amazon.com/dp/B0FSZB626S,1,$6.59,Yes,$0.00,Must be sensitive at printer's 405 nm wavelength; compatible with sodium-carbonate developer.
+Sodium carbonate (washing soda),https://www.amazon.com/dp/B0029XNTEU,1,$5.38,Yes,$0.00,Developer for compatible negative dry-film; follow resist manufacturer's concentration.
+Ferric chloride PCB etchant,https://www.amazon.com/dp/B0BKTV29P4,1,$20.00,Yes,$0.00,Pre-mixed PCB etchant; use chemical-resistant plastic and collect copper-bearing waste.
+Caustic Soda,https://www.amazon.com/dp/B07KNR9SVF,1,$15.00,No,$15.00,Resist-specific stripper; follow dry-film supplier's specifications.
+Small thermal laminator,https://www.amazon.com/dp/B09GVD8Q7Q,1,$20.99,Yes,$0.00,Check heat settings suitable for dry film; for consistent resist lamination.
+Kapton insulation tape,https://www.amazon.com/dp/B0H2L7M5JD,1,$10.95,No,$10.95,"Heat-resistant polyimide insulation, not a substitute for copper-clad film."
+Lint-free wipes,https://www.amazon.com/dp/B00RBQ0524,1,$4.77,Maybe,$4.77,Pre-clean copper laminate; avoid lint/dust before exposure.
+Glass container,,,,,,
+Nitrile gloves,https://www.amazon.com/dp/B0C9S5PMSD,1,$9.00,Yes,$0.00,Check etchant/stripper SDS for appropriate glove material.
+Precision hollow punch set,https://www.amazon.com/dp/B083R3SFD2,1,$10.00,No,$10.00,"Look for 0.8, 1.0, 1.5, 2.0 mm punches; cut on sacrificial plastic."
+BLE module (nRF52-based),https://www.amazon.com/dp/B0GPW5Z8H2,4,$5.00,No,$20.00,"Preassembled compact BLE module with integrated antenna; verify availability, operating voltage, programming access, height."
+BLE for testing,https://www.amazon.com/dp/B0DRNSV5CS,1,10.99,Yes,$0.00,
+Logic-level N-channel MOSFET,https://www.amazon.com/dp/B0FDL7HDMB,1,$15.69,Yes,$0.00,
+100 nF ceramic capacitor,https://www.amazon.com/dp/B085RLXXBK,1,$9.99,Yes,$0.00,
+Battery 12 × 2 mm,https://www.amazon.com/dp/B07XQBL1M6,1,$3.99,Yes,$0.00,
+Battery contacts / tabs,https://www.amazon.com/dp/B0CYC9R36K,1,$5.60,Yes,$0.00,Low-profile attachment; avoid overheating/reflowing bare coin cells.
+,,,,REMAINING TOTAL,$60.72,

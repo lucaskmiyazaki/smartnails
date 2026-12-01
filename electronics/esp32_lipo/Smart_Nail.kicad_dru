@@ -2,8 +2,8 @@
 # Single-sided, hand-made friendly board: keep copper 0.3 mm apart and from the edge.
 (rule "edge clearance"
   (constraint edge_clearance (min 0.3mm)))
+# Applies to everything on the copper side, including the etched copper text labels.
 (rule "diy clearance"
-  (condition "A.Type != 'Text' && B.Type != 'Text'")
   (layer "B.Cu")
   (constraint clearance (min 0.3mm)))
 (rule "single sided"
