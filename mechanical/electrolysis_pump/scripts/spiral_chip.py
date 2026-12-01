@@ -29,8 +29,8 @@ class Params:
     tip_h: float = 2           # thickness at the tip end
     taper_l: float = 6.5         # bottom starts rising this far back from the tip end
     back_curvature: float = 1.2  # sagitta of the back (electrode) wall arc, 0 = straight
-    tip_corner_r: float = 1.0    # 2D round on the tip corners (0 = off)
-    back_corner_r: float = 0.6   # 2D round on the back corners (0 = off)
+    tip_corner_r: float = 2    # 2D round on the tip corners (0 = off)
+    back_corner_r: float = 2   # 2D round on the back corners (0 = off)
     wall_th: float = 0.60
     channel_w: float = 1.25
     reservoir_w: float = 6.0     # reservoir depth (Y) at the center
@@ -38,12 +38,13 @@ class Params:
     valve2_diameter: float = 0.8
     hole_diameter: float = 0.7   # top inlet hole on the front channel
     electrode_diameter: float = 0.85
-    electrode_distance: float = 9.0
+    electrode_distance: float = 6
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24
     front_connect_right: bool = True  # front channel joins spiral on +X side
-    front_fillet: float = 1.0    # round on the top edge of the tip end (0 = off)
+    front_fillet: float = 1.0    # round on the top edge of the tip end (0 = off, unused with top_fillet)
+    top_fillet: float = 1.9      # round on all top outline edges, tip end included (0 = off)
 
 
 def curvature(x, p):
@@ -345,6 +346,21 @@ def make_flat_chip(p):
     yT=tip_y(p)
     solid_tip=p.tip_l-ext              # solid length in front of the refill channel
     shape=cq.Solid.extrudeLinear(face,cq.Vector(0,0,p.nail_h))
+    # Round all top outline edges. This also rounds the tip end, so the
+    # separate front_fillet cut below is skipped (two rounds on one edge
+    # make near-coincident surfaces that break later booleans).
+    if p.top_fillet>0:
+        if p.top_fillet>=p.tip_h:
+            raise ValueError('top_fillet must be smaller than tip_h')
+        # A fillet >= a plan-view corner radius degenerates around that corner.
+        for rc in (p.tip_corner_r,p.back_corner_r):
+            if rc>0 and p.top_fillet>rc-0.05:
+                raise ValueError('top_fillet must be smaller than the corner radii')
+        if p.top_fillet>t:
+            print('warning: top_fillet > wall_th thins the outer walls under the round')
+        top=[e for e in shape.Edges()
+             if min(e.startPoint().z,e.endPoint().z)>p.nail_h-1e-6]
+        shape=shape.fillet(p.top_fillet,top)
     body=shape
 
     # Tip thins from the bottom: cut everything below the bottom curve
@@ -358,7 +374,7 @@ def make_flat_chip(p):
     body=body.cut(bottom_cut)
 
     # Round (fillet) on the top edge of the tip end (y=yT, z=nail_h), axis X.
-    R=p.front_fillet
+    R=p.front_fillet if p.top_fillet<=0 else 0.0
     fy,fz=yT+R,p.nail_h-R              # fillet arc center in YZ
     if R>0:
         if R>=p.tip_h:
