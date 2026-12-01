@@ -6,19 +6,21 @@ hole on the underside.
 `serpentine_chip.py` is an earlier variant with a serpentine channel instead of the spiral.
 It uses the same principle and is not covered here.
 
-Generate the model with `python scripts/spiral_chip.py`. It writes `output/microfluidic_spiral_v2_VERIFICADO.step`.
+Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `shapely`). It writes `output/microfluidic_spiral_v2_VERIFICADO.step`.
 
 ## Dimensions (`Params` in `scripts/spiral_chip.py`, mm)
 
 | Feature | Value |
 |---|---|
-| Body (W × L × H) | 15.0 × 22.85 × 4.0, arched 1.75 across the width (total height 5.75) |
+| Body (W × L × H) | 15.0 (max) × 22.85 × 4.0, arched 1.75 across the width (total height 5.75) |
+| Nail outline (top view) | 13.0 wide at the back, widest (15.0) 8.0 from the tip, flat 13.5 tip; corners rounded R 1.0 (tip) / R 0.6 (back) |
+| Electrode (back) wall | outward arc, 1.2 sagitta (`back_curvature`) |
 | Electrode blocks | protrude 2.05 at the back; total length 24.9 |
 | Walls / roof / floor | 0.60 |
 | Channels (spiral + refill) | 1.25 wide × 2.80 high |
-| Spiral (liquid store) | ~104 mm long, ~360 µL |
-| Refill channel | runs along the front edge, ~50 µL; joins the spiral's outer loop on the right |
-| Electrolysis reservoir | 13.8 × 6.0 × 2.8, ~230 µL |
+| Spiral (liquid store) | follows the outline; ~103 mm long, ~360 µL |
+| Refill channel | runs along the front edge, ~40 µL; joins the spiral's outer loop on the right |
+| Electrolysis reservoir | follows the outline, 6.0 deep at the center × 2.8, ~196 µL |
 | Valve 1 (reservoir → spiral) | Ø 0.65, near the reservoir roof, on the refill-hole side |
 | Exit hole (spiral centre, underside) | Ø 0.80 |
 | Refill hole (top, front corner) | Ø 0.70 |

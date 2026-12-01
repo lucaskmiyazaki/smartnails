@@ -1,20 +1,36 @@
 """V2 microfluidic nail, verified STEP geometry (CadQuery).
-Runs in Jupyter / Colab with cadquery installed.
+Runs in Jupyter / Colab with cadquery and shapely installed.
 All sizes in millimeters. Curvature preserves vertical Z distances.
+
+Top view is nail shaped: narrow at the back (electrode / cuticle end, +Y),
+widest part way along, narrowing again to a flat tip at the front (-Y).
+The back wall is an outward arc. The spiral follows the outline as
+concentric rings with a constant channel width.
 """
 from dataclasses import dataclass
 from pathlib import Path
 import math
+import numpy as np
 import cadquery as cq
+from shapely.ops import polylabel
+from shapely.geometry import LineString, Polygon, box
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 @dataclass
 class Params:
-    nail_w: float = 15.0
-    nail_l: float = 21.0
+    nail_w: float = 15.0         # maximum width
+    nail_l: float = 21.0         # back apex (center of back arc) at y = nail_l
     nail_h: float = 4.0
+    back_w: float = 13.0         # width at the back corners
+    tip_w: float = 13.5          # width of the flat tip
+    widest_from_tip: float = 8.0 # distance from tip to widest point
+    back_curvature: float = 1.2  # sagitta of the back (electrode) wall arc, 0 = straight
+    tip_corner_r: float = 1.0    # 2D round on the tip corners (0 = off)
+    back_corner_r: float = 0.6   # 2D round on the back corners (0 = off)
     wall_th: float = 0.60
     channel_w: float = 1.25
-    reservoir_w: float = 6.0
+    reservoir_w: float = 6.0     # reservoir depth (Y) at the center
     valve1_diameter: float = 0.65
     valve2_diameter: float = 0.8
     hole_diameter: float = 0.7   # top inlet hole on the front channel
@@ -34,83 +50,262 @@ def curvature(x, p):
     return p.nail_curvature_height * math.sqrt(max(0., 1-u*u))
 
 
-def make_spiral_path(p):
-    """Orthogonal inward spiral, ending at center without violating clearance."""
-    pitch = p.wall_th + p.channel_w
-    reservoir_y = p.nail_l - p.wall_th - p.reservoir_w
-    xl = p.wall_th+p.channel_w/2
-    xr = p.nail_w-xl
-    yt = xl
-    yb = reservoir_y-p.wall_th-p.channel_w/2
-    xc,yc = p.nail_w/2, (yt+yb)/2
-    if min(xr-xl, yb-yt) < pitch:
-        raise ValueError('Chip too small for one spiral')
-
-    def valid(path, dest):
-        a = path[-1]
-        if math.dist(a,dest)<1e-8: return False
-        if abs(a[0]-dest[0])>1e-8 and abs(a[1]-dest[1])>1e-8: return False
-        ax0,ax1 = sorted((a[0],dest[0]));ay0,ay1 = sorted((a[1],dest[1]))
-        for b,c in zip(path[:-2],path[1:-1]):
-            bx0,bx1=sorted((b[0],c[0]));by0,by1=sorted((b[1],c[1]))
-            dx=max(ax0-bx1,bx0-ax1,0)
-            dy=max(ay0-by1,by0-ay1,0)
-            if math.hypot(dx,dy)<pitch-1e-7: return False
-        return True
-
-    path=[(xl,yb)]
-    endings=[]
-    for j in range(100):
-        # Try reaching center after each orthogonal leg.
-        for route in ([(xc,path[-1][1]),(xc,yc)],
-                      [(path[-1][0],yc),(xc,yc)]):
-            trial=path.copy()
-            for dest in route:
-                if math.dist(trial[-1],dest)<1e-8: continue
-                if not valid(trial,dest): break
-                trial.append(dest)
-            else:
-                if math.dist(trial[-1],(xc,yc))<1e-7:
-                    endings.append(trial)
-        k,d=divmod(j,4)
-        targets=((xl+k*pitch,yt+k*pitch),
-                 (xr-k*pitch,yt+k*pitch),
-                 (xr-k*pitch,yb-k*pitch),
-                 (xl+(k+1)*pitch,yb-k*pitch))
-        target=targets[d]
-        if not (xl-1e-7<=target[0]<=xr+1e-7 and
-                yt-1e-7<=target[1]<=yb+1e-7): break
-        if not valid(path,target): break
-        path.append(target)
-    if not endings: raise ValueError('Unable to route spiral to center')
-    return endings[-1], reservoir_y
-
-
 def front_extension(p):
     """Extra length added at the front (y<0): one channel plus its outer wall."""
     return p.channel_w+p.wall_th
 
 
-def make_front_path(p):
-    """Front channel centerline, parallel to the spiral's outer leg (y=yt).
-    Returns (channel_path, connector_path, hole_xy)."""
+# ---------------------------------------------------------------- outline
+
+def half_width(y, p):
+    """Half width of the nail sides at y (zero slope at the widest point)."""
+    y_tip=-front_extension(p)
+    y_bc=p.nail_l-p.back_curvature
+    y_m=y_tip+p.widest_from_tip
+    hm,ht,hb=p.nail_w/2,p.tip_w/2,p.back_w/2
+    if y<=y_m:
+        u=(y_m-y)/(y_m-y_tip)
+        return hm-(hm-ht)*(1-math.cos(math.pi/2*u))
+    u=(y-y_m)/(y_bc-y_m)
+    return hm-(hm-hb)*(1-math.cos(math.pi/2*u))
+
+
+def back_y(x, p, inset=0.0):
+    """Y of the back arc at x, or of the arc offset inward by `inset`."""
+    s=p.back_curvature
+    if s<=1e-9: return p.nail_l-inset
+    hb=p.back_w/2
+    R=(hb*hb+s*s)/(2*s)
+    yc=p.nail_l-R
+    dx=x-p.nail_w/2
+    return yc+math.sqrt((R-inset)**2-dx*dx)
+
+
+def make_outline(p):
+    """Nail outline as a CadQuery face (CCW) and a shapely polygon."""
+    cx=p.nail_w/2
+    y_tip=-front_extension(p)
+    y_bc=p.nail_l-p.back_curvature
+    if not (y_tip<y_tip+p.widest_from_tip<y_bc):
+        raise ValueError('widest_from_tip must lie inside the nail length')
+    if not (p.back_w<=p.nail_w and p.tip_w<=p.nail_w):
+        raise ValueError('back_w and tip_w must not exceed nail_w')
+    ys=np.linspace(y_tip,y_bc,25)
+    right=[cq.Vector(cx+half_width(y,p),y,0) for y in ys]
+    left=[cq.Vector(cx-half_width(y,p),y,0) for y in ys[::-1]]
+    V=cq.Vector
+    edges=[cq.Edge.makeLine(left[-1],right[0]),
+           cq.Edge.makeSpline(right)]
+    if p.back_curvature>1e-9:
+        edges.append(cq.Edge.makeThreePointArc(right[-1],V(cx,p.nail_l,0),left[0]))
+    else:
+        edges.append(cq.Edge.makeLine(right[-1],left[0]))
+    edges.append(cq.Edge.makeSpline(left))
+    face=cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
+
+    # Round the corners on the vertical edges of a prism (fillet2D fails on
+    # the spline face), then take its bottom face back as the outline.
+    solid=cq.Solid.extrudeLinear(face,cq.Vector(0,0,1))
+    def vertical_edges(s,pts):
+        out=[]
+        for q in pts:
+            out.append(min((e for e in s.Edges() if e.geomType()=='LINE'
+                            and abs(e.startPoint().z-e.endPoint().z)>0.5),
+                           key=lambda e:(e.Center()-q).Length))
+        return out
+    for rad,corners in ((p.tip_corner_r,[right[0],left[-1]]),
+                        (p.back_corner_r,[right[-1],left[0]])):
+        if rad>0:
+            for q in corners:
+                solid=solid.fillet(rad,vertical_edges(solid,[q]))
+    face=min(solid.Faces(),key=lambda f:f.Center().z)
+    pts=face.outerWire().positions(np.linspace(0,1,1200,endpoint=False))
+    poly=orient(Polygon([(q.x,q.y) for q in pts]).buffer(0),1.0)
+    return face,poly
+
+
+def x_limits(poly, y):
+    """(xmin, xmax) of poly along the horizontal line at y."""
+    inter=poly.intersection(LineString([(-100,y),(100,y)]))
+    if inter.is_empty: raise ValueError(f'Nothing at y={y:.3f}')
+    b=inter.bounds
+    return b[0],b[2]
+
+
+# ---------------------------------------------------------------- path checks
+
+def sample_polyline(pts, ds=0.1, s0=0.0):
+    """Points every ~ds along a polyline, with their arc-length coordinate."""
+    out=[];arc=[];s=s0
+    for a,b in zip(pts,pts[1:]):
+        a=np.asarray(a,float);b=np.asarray(b,float)
+        L=float(np.hypot(*(b-a)))
+        n=max(1,int(math.ceil(L/ds)))
+        for i in range(n):
+            out.append(a+(b-a)*i/n);arc.append(s+L*i/n)
+        s+=L
+    out.append(np.asarray(pts[-1],float));arc.append(s)
+    return np.array(out),np.array(arc)
+
+
+def clearance_ok(pa, sa, pb, sb, pitch):
+    """Points >= 2*pitch apart along the path must be >= pitch apart in space."""
+    d=np.hypot(pa[:,None,0]-pb[None,:,0],pa[:,None,1]-pb[None,:,1])
+    far=np.abs(sa[:,None]-sb[None,:])>=2*pitch-1e-9
+    return bool((d[far]>=pitch-1e-6).all())
+
+
+# ---------------------------------------------------------------- spiral
+
+def spiral_frame(p, outline):
     pitch=p.wall_th+p.channel_w
-    xl=p.wall_th+p.channel_w/2
-    xr=p.nail_w-xl
-    yt=xl                      # spiral outer leg centerline
-    yf=yt-pitch                # front channel centerline
-    xc,xh=(xr,xl) if p.front_connect_right else (xl,xr)
-    return [(xh,yf),(xc,yf)], [(xc,yf),(xc,yt)], (xh,yf)
+    t=p.wall_th; r=p.channel_w/2
+    ry=p.nail_l-t-p.reservoir_w
+    yt=t+r
+    yb=ry-t-r
+    Rc=outline.buffer(-(t+r))
+    R0=Rc.intersection(box(-1,yt,p.nail_w+1,yb))
+    res=outline.buffer(-t).intersection(box(-1,ry,p.nail_w+1,p.nail_l+1))
+    return pitch,ry,yt,yb,Rc,R0,res
+
+
+def ring_info(P, yb_k):
+    """Back-edge corners and CCW chain (left corner -> right corner) of a ring."""
+    P=orient(P,1.0)
+    c=list(P.exterior.coords)[:-1]
+    back=[i for i,q in enumerate(c) if abs(q[1]-yb_k)<1e-6]
+    if len(back)<2: return None
+    il=min(back,key=lambda i:c[i][0]); ir=max(back,key=lambda i:c[i][0])
+    n=len(c); chain=[]; i=il
+    while True:
+        chain.append(c[i])
+        if i==ir: break
+        i=(i+1)%n
+    return dict(poly=P,yb=yb_k,lc=c[il][0],rc=c[ir][0],chain=chain)
+
+
+def make_spiral_path(p, outline):
+    """Spiral of concentric rings following the outline, stepping inward on
+    the flat back edge, ending at the center (exit hole)."""
+    pitch,ry,yt,yb,Rc,R0,res=spiral_frame(p,outline)
+    if R0.is_empty or R0.geom_type!='Polygon':
+        raise ValueError('Chip too small for one spiral')
+    rings=[]
+    for k in range(100):
+        # Inset of the convex region = inset sides with exact flat cuts.
+        P=Rc.buffer(-k*pitch).intersection(
+            box(-1,yt+k*pitch,p.nail_w+1,yb-k*pitch))
+        if P.is_empty or P.geom_type!='Polygon' or P.area<1e-6: break
+        info=ring_info(P,yb-k*pitch)
+        if info is None: break
+        rings.append(info)
+    if not rings: raise ValueError('No spiral ring fits')
+
+    # Start: back-left corner of ring 0, moved right so valve 1 hits the reservoir.
+    vr=p.valve1_diameter/2
+    rx0,rx1=x_limits(res,ry+0.25)
+    q=max(rings[0]['lc'],rx0+vr+0.05)
+    if q+vr>rx1-0.05 or q>=rings[0]['rc']-pitch:
+        raise ValueError('Valve 1 cannot reach the reservoir')
+    path=[(q,yb)]
+    used=0
+    for k,ring in enumerate(rings):
+        for pt in ring['chain']:
+            if math.dist(pt,path[-1])>1e-7: path.append(pt)
+        used=k
+        if k+1>=len(rings): break
+        nxt=rings[k+1]
+        s=max(nxt['lc'],q+pitch)
+        if s>ring['rc']-1e-6 or s>nxt['rc']-1e-6: break
+        path.append((s,ring['yb']))
+        path.append((s,nxt['yb']))
+        q=s
+
+    # Ending: longest prefix that can be routed to a center point.
+    centers=[polylabel(rings[j]['poly'],1e-3) for j in {used,min(used+1,len(rings)-1)}]
+    pa,sa=sample_polyline(path)
+    cum=[0.0]
+    for a,b in zip(path,path[1:]): cum.append(cum[-1]+math.dist(a,b))
+    Rck=Rc.buffer(1e-6)
+    best=None
+    for i in range(len(path)-1,0,-1):
+        if best and cum[i]<best[0]: break
+        keep=sa<=cum[i]+1e-9
+        for c in centers:
+            c=(c.x,c.y); a=path[i]
+            for route in ([c],[(c[0],a[1]),c],[(a[0],c[1]),c]):
+                full=[a]+[pt for pt in route]
+                full=[pt for j,pt in enumerate(full) if j==0 or math.dist(pt,full[j-1])>1e-7]
+                if len(full)<2: continue
+                if not LineString(full).within(Rck): continue
+                rb,sbb=sample_polyline(full,0.1,cum[i])
+                if not clearance_ok(rb,sbb,pa[keep],sa[keep],pitch): continue
+                if not clearance_ok(rb,sbb,rb,sbb,pitch): continue
+                L=sbb[-1]
+                if best is None or L>best[0]:
+                    best=(L,path[:i+1]+full[1:])
+    if best is None: raise ValueError('Unable to route spiral to center')
+    return best[1],ry
+
+
+def make_front_path(p, outline):
+    """Front channel along the flat tip, plus the connector to the spiral's
+    outer ring. Returns (channel_path, connector_path, hole_xy)."""
+    pitch,ry,yt,yb,Rc,R0,res=spiral_frame(p,outline)
+    yf=yt-pitch
+    fx0,fx1=x_limits(Rc,yf)
+    front=[q for q in orient(R0,1.0).exterior.coords if abs(q[1]-yt)<1e-6]
+    if p.front_connect_right:
+        xc=min(max(q[0] for q in front),fx1); xh=fx0
+    else:
+        xc=max(min(q[0] for q in front),fx0); xh=fx1
+    conn=[(xc,yf),(xc,yt)]
+    if not LineString(conn).within(Rc.buffer(1e-6)):
+        raise ValueError('Connector does not fit inside the outline')
+    return [(xh,yf),(xc,yf)],conn,(xh,yf)
+
+
+def make_channel_polygon(p, outline, path):
+    r=p.channel_w/2; t=p.wall_th
+    pitch,ry,yt,yb,Rc,R0,res=spiral_frame(p,outline)
+    front,conn,_=make_front_path(p,outline)
+    Rck=Rc.buffer(1e-6)
+    for name,line in (('spiral',path),('front',front),('connector',conn)):
+        if not LineString(line).within(Rck):
+            raise ValueError(f'{name} centerline leaves the safe region')
+    pa,sa=sample_polyline(path,0.05)
+    if not clearance_ok(pa,sa,pa,sa,pitch):
+        raise ValueError('Spiral loops closer than one pitch')
+    fa,_=sample_polyline(front,0.05)
+    d=np.hypot(fa[:,None,0]-pa[None,:,0],fa[:,None,1]-pa[None,:,1])
+    if d.min()<pitch-1e-6:
+        raise ValueError('Front channel too close to the spiral')
+    poly=unary_union([LineString(l).buffer(r,quad_segs=8)
+                      for l in (path,front,conn)]).simplify(0.005)
+    if poly.geom_type!='Polygon' or len(poly.interiors):
+        raise ValueError('Channel cavity is not one simple polygon')
+    if poly.distance(res)<t-1e-6:
+        raise ValueError('Channel too close to the reservoir')
+    return poly
+
+
+# ---------------------------------------------------------------- CAD
+
+def prism(poly, z0, h):
+    pts=list(orient(poly,1.0).exterior.coords)[:-1]
+    return cq.Workplane('XY',origin=(0,0,z0)).polyline(pts).close().extrude(h).val()
 
 
 def make_flat_chip(p):
     """Construct all continuous cavities before any curvature operation."""
-    path,ry=make_spiral_path(p)
+    face,outline=make_outline(p)
+    path,ry=make_spiral_path(p,outline)
     w=p.channel_w; r=w/2; t=p.wall_th
     if p.nail_h<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
     ext=front_extension(p)
-    body=cq.Solid.makeBox(p.nail_w,p.nail_l+ext,p.nail_h,cq.Vector(0,-ext,0))
+    shape=cq.Solid.extrudeLinear(face,cq.Vector(0,0,p.nail_h))
+    body=shape
 
     # Round (fillet) on the top front edge (y=-ext, z=nail_h), axis along X.
     R=p.front_fillet
@@ -124,18 +319,28 @@ def make_flat_chip(p):
                                   cq.Vector(1,0,0))
         body=body.cut(corner.cut(arc))
 
-    # Union rectangular channels as planar B-Rep solids.
-    front,connector,hole_xy=make_front_path(p)
+    # Two electrode blocks flush with the top surface, on the curved back wall.
+    # Fused before the reservoir cut, which trims any overlap into it.
+    side=2*t+p.electrode_diameter
+    height=3*t+p.electrode_diameter
+    if height>=p.nail_h: raise ValueError('Electrode block too tall')
+    cx=p.nail_w/2
+    centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
+    if p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
+        raise ValueError('Electrode blocks run past the back corners')
+    for x in centers:
+        yw=back_y(x,p)
+        yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-0.05
+        body=body.fuse(cq.Solid.makeBox(side,yw+side-yi,height,
+             cq.Vector(x-side/2,yi,p.nail_h-height)))
+
+    # Channels: one prism from the offset centerline polygon.
+    front,connector,hole_xy=make_front_path(p,outline)
     if p.hole_diameter>w:
         raise ValueError('hole_diameter must not exceed channel_w')
-    channel=None
-    for a,b in [*zip(path,path[1:]),tuple(front),tuple(connector)]:
-        x0=min(a[0],b[0])-r;y0=min(a[1],b[1])-r
-        dx=abs(a[0]-b[0])+w;dy=abs(a[1]-b[1])+w
-        leg=cq.Solid.makeBox(dx,dy,p.nail_h-2*t,cq.Vector(x0,y0,t))
-        channel=leg if channel is None else channel.fuse(leg)
-    channel=channel.clean()
-    if len(channel.Solids())!=1 or not channel.isValid():
+    chan_poly=make_channel_polygon(p,outline,path)
+    channel=prism(chan_poly,t,p.nail_h-2*t)
+    if not channel.isValid():
         raise RuntimeError('Channel cavity itself is not one valid solid')
     body=body.cut(channel)
 
@@ -147,11 +352,11 @@ def make_flat_chip(p):
         fill=cq.Solid.makeBox(xb-xa,ri,ri,cq.Vector(xa,-ext+t,fz))
         inner=cq.Solid.makeCylinder(ri,xb-xa+0.2,cq.Vector(xa-0.1,fy,fz),
                                     cq.Vector(1,0,0))
-        body=body.fuse(fill.cut(inner)).clean()
+        body=body.fuse(fill.cut(inner).intersect(shape)).clean()
 
-    # Reservoir (not merged with the channel until the valve cut).
-    res=cq.Solid.makeBox(p.nail_w-2*t,p.reservoir_w,p.nail_h-2*t,
-                         cq.Vector(t,ry,t))
+    # Reservoir follows the outline, wall_th inside it (curved electrode wall).
+    res_poly=spiral_frame(p,outline)[-1].simplify(0.003)
+    res=prism(res_poly,t,p.nail_h-2*t)
     body=body.cut(res)
 
     # Valve 1 runs along +Y, from spiral start into reservoir.
@@ -175,31 +380,23 @@ def make_flat_chip(p):
         cq.Vector(ex,ey,-0.1),cq.Vector(0,0,1))
     body=body.cut(valve2)
 
-    # Two electrode blocks flush with the top surface.
-    side=2*t+p.electrode_diameter
-    height=3*t+p.electrode_diameter
-    if height>=p.nail_h: raise ValueError('Electrode block too tall')
-    centers=[p.nail_w/2-p.electrode_distance/2,
-             p.nail_w/2+p.electrode_distance/2]
-    if centers[0]-side/2<t or centers[-1]+side/2>p.nail_w-t:
-        raise ValueError('Electrode blocks outside safe X range')
-    for x in centers:
-        body=body.fuse(cq.Solid.makeBox(side,side,height,
-             cq.Vector(x-side/2,p.nail_l,p.nail_h-height)))
-
     # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
-    # through the reservoir's inner wall (y = nail_l - t) instead of running
-    # to the reservoir center, so it never reaches the bottom wall.
+    # through the reservoir's curved inner wall instead of running to the
+    # reservoir center, so it never reaches the bottom wall.
     re=p.electrode_diameter/2
     for x in centers:
-        y0=p.nail_l+side/2
-        res_face=p.nail_l-t
+        y0=back_y(x,p)+side/2
+        faces=[back_y(x+dx,p,t) for dx in (-re,0,re)]
+        face_min,face_max=min(faces),max(faces)
+        rx0,rx1=x_limits(res_poly,face_min-0.3)
+        if x-re<rx0 or x+re>rx1:
+            raise ValueError('Electrode bore misses the reservoir')
         # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
-        yend=res_face-re/math.sqrt(2)-p.electrode_diameter/2
+        yend=face_min-re/math.sqrt(2)-p.electrode_diameter/2
         dy=y0-yend
         if p.nail_h-dy-re/math.sqrt(2) < t:
             raise ValueError('45-degree hole would penetrate the bottom wall')
-        if p.nail_h-(y0-res_face)+re*math.sqrt(2) > p.nail_h-t:
+        if p.nail_h-(y0-face_max)+re*math.sqrt(2) > p.nail_h-t:
             raise ValueError('Electrode bore enters above the reservoir ceiling')
         direction=cq.Vector(0,-1,-1).normalized()
         extra=3*p.electrode_diameter
@@ -210,7 +407,7 @@ def make_flat_chip(p):
     body=body.clean()
     if not body.isValid() or len(body.Solids())!=1:
         raise RuntimeError('Flat CAD solid invalid')
-    return body,path
+    return body,path,outline
 
 
 def bend_by_vertical_sections(flat,p):
@@ -246,36 +443,44 @@ def bend_by_vertical_sections(flat,p):
     return result.clean()
 
 
-def check_real_step(filepath,p,path):
+def check_real_step(filepath,p,path,outline):
     """Reopen exported STEP and inspect actual channel centerline cavities."""
     imported=cq.importers.importStep(str(filepath)).val()
     if not imported.isValid() or len(imported.Solids())!=1:
         raise RuntimeError('Reimported STEP not a single valid solid')
+    front,connector,_=make_front_path(p,outline)
+    samples=[]
+    for line in (path,front,connector):
+        ls=LineString(line)
+        n=max(3,int(ls.length))
+        samples+=[ls.interpolate((j+0.5)/n,normalized=True) for j in range(n)]
     blocked=[]
-    front,connector,_=make_front_path(p)
-    segments=[*zip(path,path[1:]),tuple(front),tuple(connector)]
-    # Test several interior samples of each segment, not just geometry metadata.
-    for i,(a,b) in enumerate(segments):
-        for fraction in (0.25,0.50,0.75):
-            x=a[0]+(b[0]-a[0])*fraction
-            y=a[1]+(b[1]-a[1])*fraction
-            z=p.nail_h/2+curvature(x,p)
-            if imported.isInside(cq.Vector(x,y,z),1e-4):
-                blocked.append((i+1,round(x,3),round(y,3)))
+    for q in samples:
+        z=p.nail_h/2+curvature(q.x,p)
+        if imported.isInside(cq.Vector(q.x,q.y,z),1e-4):
+            blocked.append((round(q.x,3),round(q.y,3)))
     if blocked:
         raise RuntimeError(f'STEP has blocked spiral samples: {blocked}')
-    return imported
+    return imported,len(samples)
 
 
-p=Params()
-flat,path=make_flat_chip(p)
-curved=bend_by_vertical_sections(flat,p)
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / 'output'
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-output = OUTPUT_DIR / 'microfluidic_spiral_v2_VERIFICADO.step'
-cq.exporters.export(curved,str(output))
-reimported=check_real_step(output,p,path)
-print('STEP VERIFIED:',output)
-print('Solid valid:',reimported.isValid(), 'solid count:',len(reimported.Solids()))
-print('Spiral path segments:',len(path)-1,'+ front channel + connector')
-print('Checked cavity samples:',3*(len(path)+1))
+if __name__=='__main__':
+    p=Params()
+    flat,path,outline=make_flat_chip(p)
+    curved=bend_by_vertical_sections(flat,p)
+    OUTPUT_DIR = Path(__file__).resolve().parent.parent / 'output'
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    output = OUTPUT_DIR / 'microfluidic_spiral_v2_VERIFICADO.step'
+    cq.exporters.export(curved,str(output))
+    reimported,n=check_real_step(output,p,path,outline)
+    hc=p.nail_h-2*p.wall_th
+    res_poly=spiral_frame(p,outline)[-1]
+    front,conn,_=make_front_path(p,outline)
+    L=LineString(path).length
+    print('STEP VERIFIED:',output)
+    print('Solid valid:',reimported.isValid(), 'solid count:',len(reimported.Solids()))
+    print(f'Spiral length: {L:.1f} mm, ~{L*p.channel_w*hc:.0f} uL')
+    print(f'Front channel: {LineString(front).length:.1f} mm, '
+          f'~{LineString(front).length*p.channel_w*hc:.0f} uL')
+    print(f'Reservoir: ~{res_poly.area*hc:.0f} uL')
+    print('Checked cavity samples:',n)
