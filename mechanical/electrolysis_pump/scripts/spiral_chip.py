@@ -19,6 +19,7 @@ from shapely.ops import unary_union
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffsetShape
 from OCP.BRepOffset import BRepOffset_Skin
 from OCP.GeomAbs import GeomAbs_Arc
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 
 @dataclass
 class Params:
@@ -364,6 +365,30 @@ def inner_body(shape, t):
     return inner
 
 
+def valve1_z(p, outline, sx, y0, y1):
+    """Highest centre height for valve 1 (as close to the roof as possible)
+    that keeps wall_th to the outer surface, including under the top round."""
+    t=p.wall_th+0.01               # small margin for outline/circle sampling
+    vr=p.valve1_diameter/2; R=p.top_fillet; h=p.nail_h
+    # Closest the outer side comes to the valve axis along its length.
+    d=min(min(sx-a,b-sx) for a,b in
+          (x_limits(outline,y) for y in np.linspace(y0,y1,30)))
+
+    def inside(dx, z):
+        """Is a point dx in from the side at height z >= t from the surface?"""
+        if dx<t or z>h-t: return False
+        if R<=t or z<=h-R or dx>=R: return True
+        return math.hypot(R-dx,z-(h-R))<=R-t+1e-9
+
+    ang=np.linspace(0,2*math.pi,73)
+    z=h-t-vr
+    while z-vr>=t:
+        if all(inside(d+vr*math.cos(a),z+vr*math.sin(a)) for a in ang):
+            return z
+        z-=0.005
+    raise ValueError('Valve 1 cannot keep wall_th from the outer surface')
+
+
 def make_flat_chip(p):
     """Construct all continuous cavities before any curvature operation."""
     face,outline=make_outline(p)
@@ -452,9 +477,15 @@ def make_flat_chip(p):
     body=body.cut(res)
 
     # Valve 1 runs along +Y, from spiral start into reservoir.
+    # Lowered only as far as needed to keep wall_th under the top round.
     sx,sy=path[0]
+    vz=valve1_z(p,outline,sx,sy,ry+0.2)
     valve1=cq.Solid.makeCylinder(p.valve1_diameter/2,ry+0.2-sy,
-        cq.Vector(sx,sy,p.nail_h-t-p.valve1_diameter/2),cq.Vector(0,1,0))
+        cq.Vector(sx,sy,vz),cq.Vector(0,1,0))
+    dist=BRepExtrema_DistShapeShape(valve1.wrapped,shape.Shells()[0].wrapped)
+    dist.Perform()
+    if dist.Value()<t-1e-3:
+        raise ValueError(f'Valve 1 only {dist.Value():.3f} mm from the outer surface')
     body=body.cut(valve1)
 
     # Inlet hole through the top wall at the free end of the front channel.
