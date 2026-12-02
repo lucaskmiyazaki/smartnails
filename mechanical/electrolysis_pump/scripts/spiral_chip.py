@@ -25,14 +25,13 @@ class Params:
     nail_w: float = 15.0         # maximum width
     nail_l: float = 21.0         # back apex (center of back arc) at y = nail_l
     nail_h: float = 4.0
-    back_w: float = 13.0         # width at the back corners
-    tip_w: float = 11          # width of the flat tip
+    back_w: float = 12         # width at the back corners
+    tip_w: float = 10.5          # width of the flat tip
     widest_from_tip: float = 11.0 # distance from tip end to widest point
     tip_l: float = 4.0           # tip length from the spiral front (y=0), refill channel included
     tip_h: float = 2           # thickness at the tip end
     taper_l: float = 6.5         # bottom starts rising this far back from the tip end
-    back_curvature: float = 1.2  # sagitta of the back (electrode) wall arc, 0 = straight
-    tip_corner_r: float = 2    # 2D round on the tip corners (0 = off)
+    back_curvature: float = 1.5  # sagitta of the back (electrode) wall arc, 0 = straight
     back_corner_r: float = 2   # 2D round on the back corners (0 = off)
     wall_th: float = 0.60
     channel_w: float = 1.25
@@ -41,13 +40,12 @@ class Params:
     valve2_diameter: float = 0.8
     hole_diameter: float = 0.7   # top inlet hole on the front channel
     electrode_diameter: float = 0.85
-    electrode_distance: float = 6
+    electrode_distance: float = 5.9
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24
     front_connect_right: bool = True  # front channel joins spiral on +X side
-    front_fillet: float = 1.0    # round on the top edge of the tip end (0 = off, unused with top_fillet)
-    top_fillet: float = 1.9      # round on all top outline edges, tip end included (0 = off)
+    top_fillet: float = 1.9      # round on the top outline edges (0 = off); the tip end is a plain cut
 
 
 def curvature(x, p):
@@ -105,6 +103,9 @@ def half_width(y, p):
     y_bc=p.nail_l-p.back_curvature
     y_m=y_tip+p.widest_from_tip
     hm,ht,hb=p.nail_w/2,p.tip_w/2,p.back_w/2
+    if y<y_tip:
+        # Tangent continuation past the tip; this part is trimmed off.
+        return ht-(hm-ht)*math.pi/2/(y_m-y_tip)*(y_tip-y)
     if y<=y_m:
         u=(y_m-y)/(y_m-y_tip)
         return hm-(hm-ht)*(1-math.cos(math.pi/2*u))
@@ -123,8 +124,15 @@ def back_y(x, p, inset=0.0):
     return yc+math.sqrt((R-inset)**2-dx*dx)
 
 
+def trim_extra(p):
+    """Length added past the tip before the trimming plane cut, so the top
+    round and corner rounds there are cut away completely."""
+    return max(p.top_fillet,0.0)+1.0
+
+
 def make_outline(p):
-    """Nail outline as a CadQuery face (CCW) and a shapely polygon."""
+    """Nail outline: CadQuery face (CCW) extended trim_extra(p) past the tip
+    (the plane cut at tip_y trims it), and the final shapely polygon."""
     cx=p.nail_w/2
     y_tip=tip_y(p)
     y_bc=p.nail_l-p.back_curvature
@@ -132,7 +140,10 @@ def make_outline(p):
         raise ValueError('widest_from_tip must lie inside the nail length')
     if not (p.back_w<=p.nail_w and p.tip_w<=p.nail_w):
         raise ValueError('back_w and tip_w must not exceed nail_w')
-    ys=np.linspace(y_tip,y_bc,25)
+    E=trim_extra(p)
+    if half_width(y_tip-E,p)<max(p.top_fillet,0.0)+0.5:
+        raise ValueError('Tip too narrow for the trimming extension')
+    ys=np.linspace(y_tip-E,y_bc,30)
     right=[cq.Vector(cx+half_width(y,p),y,0) for y in ys]
     left=[cq.Vector(cx-half_width(y,p),y,0) for y in ys[::-1]]
     V=cq.Vector
@@ -155,14 +166,16 @@ def make_outline(p):
                             and abs(e.startPoint().z-e.endPoint().z)>0.5),
                            key=lambda e:(e.Center()-q).Length))
         return out
-    for rad,corners in ((p.tip_corner_r,[right[0],left[-1]]),
+    # Corners of the trimmed-off extension: just larger than the top round.
+    for rad,corners in ((max(p.top_fillet,0.0)+0.3,[right[0],left[-1]]),
                         (p.back_corner_r,[right[-1],left[0]])):
         if rad>0:
             for q in corners:
                 solid=solid.fillet(rad,vertical_edges(solid,[q]))
     face=min(solid.Faces(),key=lambda f:f.Center().z)
     pts=face.outerWire().positions(np.linspace(0,1,1200,endpoint=False))
-    poly=orient(Polygon([(q.x,q.y) for q in pts]).buffer(0),1.0)
+    poly=Polygon([(q.x,q.y) for q in pts]).buffer(0)
+    poly=orient(poly.intersection(box(-1,y_tip,p.nail_w+1,p.nail_l+1)),1.0)
     return face,poly
 
 
@@ -358,23 +371,22 @@ def make_flat_chip(p):
     w=p.channel_w; r=w/2; t=p.wall_th
     if p.nail_h<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
-    ext=front_extension(p)
     yT=tip_y(p)
-    solid_tip=p.tip_l-ext              # solid length in front of the refill channel
     shape=cq.Solid.extrudeLinear(face,cq.Vector(0,0,p.nail_h))
-    # Round all top outline edges. This also rounds the tip end, so the
-    # separate front_fillet cut below is skipped (two rounds on one edge
-    # make near-coincident surfaces that break later booleans).
+    # Round all top outline edges, then trim the tip with a vertical plane at
+    # y=tip_y: a flat, sharp-edged tip like a cut nail.
     if p.top_fillet>0:
         if p.top_fillet>=p.tip_h:
             raise ValueError('top_fillet must be smaller than tip_h')
         # A fillet >= a plan-view corner radius degenerates around that corner.
-        for rc in (p.tip_corner_r,p.back_corner_r):
-            if rc>0 and p.top_fillet>rc-0.05:
-                raise ValueError('top_fillet must be smaller than the corner radii')
+        if p.back_corner_r>0 and p.top_fillet>p.back_corner_r-0.05:
+            raise ValueError('top_fillet must be smaller than back_corner_r')
         top=[e for e in shape.Edges()
              if min(e.startPoint().z,e.endPoint().z)>p.nail_h-1e-6]
         shape=shape.fillet(p.top_fillet,top)
+    E=trim_extra(p)
+    shape=shape.cut(cq.Solid.makeBox(p.nail_w+2,E+1,p.nail_h+2,
+                                     cq.Vector(-1,yT-E-1,-1)))
     body=shape
     # Cavities near the outer wall are clipped to this, rounding the top
     # outer corner of the affected channels / reservoir concentric to the
@@ -390,23 +402,6 @@ def make_flat_chip(p):
                 .lineTo(yT-1,curve[-1][1]).lineTo(yT-1,-1).lineTo(y0,-1)
                 .close().extrude(p.nail_w+2).val())
     body=body.cut(bottom_cut)
-
-    # Round (fillet) on the top edge of the tip end (y=yT, z=nail_h), axis X.
-    R=p.front_fillet if p.top_fillet<=0 else 0.0
-    fy,fz=yT+R,p.nail_h-R              # fillet arc center in YZ
-    if R>0:
-        if R>=p.tip_h:
-            raise ValueError('front_fillet must be smaller than tip_h')
-        if solid_tip<=1e-9:
-            if R-t>w or R>p.nail_h-t:
-                raise ValueError('front_fillet too large for the front channel')
-        elif yT+R>-w:
-            raise ValueError('front_fillet reaches the refill channel; lengthen tip_l')
-        e=0.1
-        corner=cq.Solid.makeBox(p.nail_w+2*e,R+e,R+e,cq.Vector(-e,yT-e,fz))
-        arc=cq.Solid.makeCylinder(R,p.nail_w+4*e,cq.Vector(-2*e,fy,fz),
-                                  cq.Vector(1,0,0))
-        body=body.cut(corner.cut(arc))
 
     # Two electrode blocks flush with the top surface, on the curved back wall.
     # Fused before the reservoir cut, which trims any overlap into it.
@@ -449,16 +444,6 @@ def make_flat_chip(p):
     if not channel.isValid():
         raise RuntimeError('Channel cavity itself is not one valid solid')
     body=body.cut(channel)
-
-    # Keep the wall >= wall_th under the fillet: give the front channel's
-    # top-front edge a concentric round of radius R - t (offset surface).
-    if R>t and solid_tip<=1e-9:
-        xa=min(front[0][0],front[1][0])-r; xb=max(front[0][0],front[1][0])+r
-        ri=R-t
-        fill=cq.Solid.makeBox(xb-xa,ri,ri,cq.Vector(xa,yT+t,fz))
-        inner=cq.Solid.makeCylinder(ri,xb-xa+0.2,cq.Vector(xa-0.1,fy,fz),
-                                    cq.Vector(1,0,0))
-        body=body.fuse(fill.cut(inner).intersect(shape)).clean()
 
     # Reservoir follows the outline, wall_th inside it (curved electrode wall).
     res_poly=spiral_frame(p,outline)[-1].simplify(0.003)

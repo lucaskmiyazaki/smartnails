@@ -12,10 +12,10 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 
 | Feature | Value |
 |---|---|
-| Body (W × L × H) | 15.0 (max) × 26.0 × 4.0, arched 1.75 across the width (total height 5.75) |
-| Nail outline (top view) | 13.0 wide at the back, widest (15.0) 11.0 from the tip end, flat 13.5 tip; corners rounded R 1.0 (tip) / R 0.6 (back) |
+| Body (W × L × H) | 15.0 (max) × 25.0 × 4.0, arched 1.75 across the width (total height 5.75) |
+| Nail outline (top view) | 13.0 wide at the back, widest (15.0) 11.0 from the tip end, 11.0 wide at the tip; back corners rounded R 2.0 |
 | Electrode (back) wall | outward arc, 1.2 sagitta (`back_curvature`) |
-| Tip | 5.0 long including the refill channel (`tip_l`); top stays flat, bottom rises smoothly so it thins from 4.0 to 1.5 (`tip_h`), starting 6.5 from the tip end (`taper_l`), before the refill channel |
+| Tip | 4.0 long including the refill channel (`tip_l`); trimmed flat by a vertical plane like a cut nail (no round on the tip end); top stays flat, bottom rises smoothly so it thins from 4.0 to 2.0 (`tip_h`), starting 6.5 from the tip end (`taper_l`), before the refill channel |
 | Electrode blocks | protrude 2.05 at the back, and reach in over the top round so they sit on the wall; total length 28.05 |
 | Walls / roof / floor | 0.60 everywhere; under the top round the outer channels and the reservoir get a matching rounded top-outer corner (R − 0.60) |
 | Channels (spiral + refill) | 1.25 wide × 2.80 high |
@@ -26,7 +26,7 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 | Exit hole (spiral centre, underside) | Ø 0.80 |
 | Refill hole (top, front corner) | Ø 0.70 |
 | Electrode holes | Ø 0.85 at 45°, 9.0 apart |
-| Top outline edges (sides, tip, back) | rounded, R 1.9 (`top_fillet`); must stay below the corner radii (2.0) and `tip_h` |
+| Top outline edges (sides, back) | rounded, R 1.9 (`top_fillet`); must stay below `back_corner_r` and `tip_h` |
 
 ## Print settings (transparent resin)
 
