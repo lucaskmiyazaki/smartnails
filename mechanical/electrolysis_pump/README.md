@@ -16,8 +16,8 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 | Nail outline (top view) | 13.0 wide at the back, widest (15.0) 11.0 from the tip end, flat 13.5 tip; corners rounded R 1.0 (tip) / R 0.6 (back) |
 | Electrode (back) wall | outward arc, 1.2 sagitta (`back_curvature`) |
 | Tip | 5.0 long including the refill channel (`tip_l`); top stays flat, bottom rises smoothly so it thins from 4.0 to 1.5 (`tip_h`), starting 6.5 from the tip end (`taper_l`), before the refill channel |
-| Electrode blocks | protrude 2.05 at the back; total length 28.05 |
-| Walls / roof / floor | 0.60 |
+| Electrode blocks | protrude 2.05 at the back, and reach in over the top round so they sit on the wall; total length 28.05 |
+| Walls / roof / floor | 0.60 everywhere; under the top round the outer channels and the reservoir get a matching rounded top-outer corner (R − 0.60) |
 | Channels (spiral + refill) | 1.25 wide × 2.80 high |
 | Spiral (liquid store) | follows the outline; ~102 mm long, ~356 µL |
 | Refill channel | runs along the front of the spiral, ~36 µL, floor follows the tip taper; joins the spiral's outer loop on the right |
@@ -26,7 +26,7 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 | Exit hole (spiral centre, underside) | Ø 0.80 |
 | Refill hole (top, front corner) | Ø 0.70 |
 | Electrode holes | Ø 0.85 at 45°, 9.0 apart |
-| Top outline edges (sides, tip, back) | rounded, R 0.5 (`top_fillet`); must stay below the corner radii and ≤ wall thickness |
+| Top outline edges (sides, tip, back) | rounded, R 1.9 (`top_fillet`); must stay below the corner radii (2.0) and `tip_h` |
 
 ## Print settings (transparent resin)
 

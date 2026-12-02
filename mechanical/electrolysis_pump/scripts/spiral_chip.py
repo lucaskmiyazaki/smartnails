@@ -16,6 +16,9 @@ from shapely.ops import polylabel
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffsetShape
+from OCP.BRepOffset import BRepOffset_Skin
+from OCP.GeomAbs import GeomAbs_Arc
 
 @dataclass
 class Params:
@@ -335,6 +338,19 @@ def prism(poly, z0, h):
     return cq.Workplane('XY',origin=(0,0,z0)).polyline(pts).close().extrude(h).val()
 
 
+def inner_body(shape, t):
+    """The body offset inward by t. Cavities clipped to it keep >= t of wall
+    everywhere, including under the top round (whose radius drops to R - t)."""
+    mk=BRepOffsetAPI_MakeOffsetShape()
+    mk.PerformByJoin(shape.wrapped,-t,1e-4,BRepOffset_Skin,False,False,GeomAbs_Arc)
+    inner=cq.Shape.cast(mk.Shape())
+    if not inner.Solids():
+        inner=cq.Solid.makeSolid(inner)
+    if not inner.isValid():
+        raise RuntimeError('Inner offset body invalid')
+    return inner
+
+
 def make_flat_chip(p):
     """Construct all continuous cavities before any curvature operation."""
     face,outline=make_outline(p)
@@ -356,12 +372,14 @@ def make_flat_chip(p):
         for rc in (p.tip_corner_r,p.back_corner_r):
             if rc>0 and p.top_fillet>rc-0.05:
                 raise ValueError('top_fillet must be smaller than the corner radii')
-        if p.top_fillet>t:
-            print('warning: top_fillet > wall_th thins the outer walls under the round')
         top=[e for e in shape.Edges()
              if min(e.startPoint().z,e.endPoint().z)>p.nail_h-1e-6]
         shape=shape.fillet(p.top_fillet,top)
     body=shape
+    # Cavities near the outer wall are clipped to this, rounding the top
+    # outer corner of the affected channels / reservoir concentric to the
+    # top round so the wall stays >= wall_th.
+    keep=inner_body(shape,t) if p.top_fillet>t else None
 
     # Tip thins from the bottom: cut everything below the bottom curve
     # (YZ profile swept along X). The top face stays flat.
@@ -399,9 +417,12 @@ def make_flat_chip(p):
     centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
     if p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
         raise ValueError('Electrode blocks run past the back corners')
+    # Inner face reaches past the top round so the block sits on the wall
+    # over its full height (the reservoir cut trims anything inside it).
+    reach=max(p.top_fillet,0.0)+0.05
     for x in centers:
         yw=back_y(x,p)
-        yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-0.05
+        yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-reach
         body=body.fuse(cq.Solid.makeBox(side,yw+side-yi,height,
              cq.Vector(x-side/2,yi,p.nail_h-height)))
 
@@ -411,6 +432,7 @@ def make_flat_chip(p):
         raise ValueError('hole_diameter must not exceed channel_w')
     chan_poly=make_channel_polygon(p,outline,path)
     channel=prism(chan_poly,t,p.nail_h-2*t)
+    if keep is not None: channel=channel.intersect(keep)
     # Floors follow the rising bottom, staying wall_th thick (normal).
     fl=offset_curve(curve,t)
     ymin=min(q[1] for q in chan_poly.exterior.coords)
@@ -441,6 +463,7 @@ def make_flat_chip(p):
     # Reservoir follows the outline, wall_th inside it (curved electrode wall).
     res_poly=spiral_frame(p,outline)[-1].simplify(0.003)
     res=prism(res_poly,t,p.nail_h-2*t)
+    if keep is not None: res=res.intersect(keep)
     body=body.cut(res)
 
     # Valve 1 runs along +Y, from spiral start into reservoir.
