@@ -1,6 +1,8 @@
 """V2 microfluidic nail, verified STEP geometry (CadQuery).
 Runs in Jupyter / Colab with cadquery and shapely installed.
-All sizes in millimeters. Curvature preserves vertical Z distances.
+All sizes in millimeters. The chip is built already curved: the flat
+design lifted by an elliptic arch across the width, preserving vertical
+Z distances.
 
 Top view is nail shaped: narrow at the back (electrode / cuticle end, +Y),
 widest part way along, narrowing again to a flat tip at the front (-Y).
@@ -16,9 +18,8 @@ from shapely.ops import polylabel
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakeOffsetShape
-from OCP.BRepOffset import BRepOffset_Skin
-from OCP.GeomAbs import GeomAbs_Arc
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
+from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 
 @dataclass
@@ -44,7 +45,7 @@ class Params:
     electrode_distance: float = 5.9
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
-    curvature_sections: int = 24
+    curvature_sections: int = 24 # ellipse sample points across the width for the lift spline
     front_connect_right: bool = True  # front channel joins spiral on +X side
     top_fillet: float = 1.9      # round on the top outline edges (0 = off); the tip end is a plain cut
 
@@ -345,6 +346,76 @@ def make_channel_polygon(p, outline, path):
     return poly
 
 
+# ---------------------------------------------------------------- curvature
+# The chip is built already curved: every point of the flat design is lifted
+# straight up by lift(x). The lift curve is a smooth spline through the
+# ellipse at curvature_sections+1 points across the width (the ellipse itself
+# turns vertical at the edges when nail_curvature_width == nail_w), extended
+# 1 mm past each side along the end chords. Vertical distances are preserved.
+
+def lift_nodes(p):
+    n=p.curvature_sections
+    if n<4: raise ValueError('curvature_sections must be >=4')
+    W=p.nail_w
+    xs=[W*i/n for i in range(n+1)]
+    zs=[curvature(x,p) for x in xs]
+    s0=(zs[1]-zs[0])/(xs[1]-xs[0]); s1=(zs[-1]-zs[-2])/(xs[-1]-xs[-2])
+    return [-1.0]+xs+[W+1.0],[zs[0]-s0]+zs+[zs[-1]+s1]
+
+
+def lift_edge(p):
+    """The lift curve as a CadQuery edge in the XZ plane (y = 0)."""
+    xs,zs=lift_nodes(p)
+    return cq.Edge.makeSpline([cq.Vector(x,0,z) for x,z in zip(xs,zs)])
+
+
+_LIFT={}
+def lift(x, p):
+    """Height of the lift curve at x (dense samples of lift_edge)."""
+    key=(p.nail_w,p.nail_curvature_width,p.nail_curvature_height,p.curvature_sections)
+    if key not in _LIFT:
+        q=lift_edge(p).positions(np.linspace(0,1,4001))
+        xs=np.array([v.x for v in q]); zs=np.array([v.z for v in q])
+        if not np.all(np.diff(xs)>0):
+            raise ValueError('Lift curve is not a function of x')
+        _LIFT[key]=(xs,zs)
+    xs,zs=_LIFT[key]
+    return float(np.interp(x,xs,zs))
+
+
+def lifted_slab(p, z_bot, z_top, floor=None):
+    """Solid between z_bot and z_top (flat-design heights), lifted by lift(x),
+    spanning every x and y of the chip. `floor`: optional (y, z) points with
+    y descending, from y where z == z_bot towards the tip; the bottom follows
+    them and stays at their last height past the end. Built as one YZ section
+    translated (not rotated) along the lift curve."""
+    x0=-1.0; dz=lift(x0,p)
+    y_back=p.nail_l+5; y_front=tip_y(p)-trim_extra(p)-2
+    V=lambda y,z: cq.Vector(x0,y,z+dz)
+    edges=[]
+    if floor:
+        edges.append(cq.Edge.makeLine(V(y_back,z_bot),V(*floor[0])))
+        edges.append(cq.Edge.makeSpline([V(*q) for q in floor]))
+        z_end=floor[-1][1]
+        edges.append(cq.Edge.makeLine(V(*floor[-1]),V(y_front,z_end)))
+    else:
+        z_end=z_bot
+        edges.append(cq.Edge.makeLine(V(y_back,z_bot),V(y_front,z_bot)))
+    edges+=[cq.Edge.makeLine(V(y_front,z_end),V(y_front,z_top)),
+            cq.Edge.makeLine(V(y_front,z_top),V(y_back,z_top)),
+            cq.Edge.makeLine(V(y_back,z_top),V(y_back,z_bot))]
+    mk=BRepOffsetAPI_MakePipeShell(cq.Wire.assembleEdges([lift_edge(p)]).wrapped)
+    mk.SetMode(gp_Ax2(gp_Pnt(0,0,0),gp_Dir(0,0,1),gp_Dir(1,0,0)))  # fixed frame
+    mk.Add(cq.Wire.assembleEdges(edges).wrapped)
+    mk.Build()
+    if not mk.IsDone() or not mk.MakeSolid():
+        raise RuntimeError('Lifted slab sweep failed')
+    s=cq.Shape.cast(mk.Shape())
+    if not s.isValid() or s.Volume()<=0:
+        raise RuntimeError('Lifted slab invalid')
+    return s
+
+
 # ---------------------------------------------------------------- CAD
 
 def prism(poly, z0, h):
@@ -352,164 +423,180 @@ def prism(poly, z0, h):
     return cq.Workplane('XY',origin=(0,0,z0)).polyline(pts).close().extrude(h).val()
 
 
-def inner_body(shape, t):
-    """The body offset inward by t. Cavities clipped to it keep >= t of wall
-    everywhere, including under the top round (whose radius drops to R - t)."""
-    mk=BRepOffsetAPI_MakeOffsetShape()
-    mk.PerformByJoin(shape.wrapped,-t,1e-4,BRepOffset_Skin,False,False,GeomAbs_Arc)
-    inner=cq.Shape.cast(mk.Shape())
-    if not inner.Solids():
-        inner=cq.Solid.makeSolid(inner)
-    if not inner.isValid():
-        raise RuntimeError('Inner offset body invalid')
-    return inner
+def tall(face_or_poly, p):
+    """Vertical prism through the whole lifted chip."""
+    zmax=max(lift_nodes(p)[1])
+    if isinstance(face_or_poly,Polygon):
+        return prism(face_or_poly,-5,p.nail_h+zmax+10)
+    return cq.Solid.extrudeLinear(face_or_poly,cq.Vector(0,0,p.nail_h+zmax+10)
+                                  ).translate(cq.Vector(0,0,-5))
 
 
-def valve1_z(p, outline, sx, y0, y1):
+def inset_face(face, d, n=400, pieces=8):
+    """Planar face inset by d: splines through points of the shapely buffer,
+    evenly spaced along it (a single periodic spline, or tangents forced at
+    the joins, makes the top round fail)."""
+    pts=face.outerWire().positions(np.linspace(0,1,2400,endpoint=False))
+    ring=Polygon([(q.x,q.y) for q in pts]).buffer(0).buffer(-d).exterior
+    L=ring.length
+    V=[cq.Vector(v.x,v.y,0) for v in (ring.interpolate(L*i/n) for i in range(n))]
+    k=n//pieces
+    edges=[cq.Edge.makeSpline([V[i%n] for i in range(j*k,(j+1)*k+1 if j<pieces-1 else n+1)])
+           for j in range(pieces)]
+    return cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
+
+
+def round_top(shape, z_top, r, p):
+    """Fillet every edge of the lifted top surface (flat-design height z_top)."""
+    if r<=0: return shape
+    def on_top(f):
+        if f.geomType()=='PLANE': return False
+        c=f.positionAt(0.5,0.5)
+        return abs(c.z-(z_top+lift(c.x,p)))<1e-3
+    edges=[e for f in shape.Faces() if on_top(f) for e in f.Edges()]
+    if not edges: raise RuntimeError('No top edges to round')
+    out=shape.fillet(r,edges)
+    if not out.isValid(): raise RuntimeError('Top round invalid')
+    return out
+
+
+def valve1_z(p, shape, sx, y0, y1):
     """Highest centre height for valve 1 (as close to the roof as possible)
     that keeps wall_th to the outer surface, including under the top round."""
-    t=p.wall_th+0.01               # small margin for outline/circle sampling
-    vr=p.valve1_diameter/2; R=p.top_fillet; h=p.nail_h
-    # Closest the outer side comes to the valve axis along its length.
-    d=min(min(sx-a,b-sx) for a,b in
-          (x_limits(outline,y) for y in np.linspace(y0,y1,30)))
+    t=p.wall_th; vr=p.valve1_diameter/2
+    ls=(lift(sx-vr,p),lift(sx+vr,p))
+    shell=shape.Shells()[0].wrapped
 
-    def inside(dx, z):
-        """Is a point dx in from the side at height z >= t from the surface?"""
-        if dx<t or z>h-t: return False
-        if R<=t or z<=h-R or dx>=R: return True
-        return math.hypot(R-dx,z-(h-R))<=R-t+1e-9
+    def ok(z):
+        cyl=cq.Solid.makeCylinder(vr,y1-y0,cq.Vector(sx,y0,z),cq.Vector(0,1,0))
+        d=BRepExtrema_DistShapeShape(cyl.wrapped,shell); d.Perform()
+        return d.Value()>=t+0.005
 
-    ang=np.linspace(0,2*math.pi,73)
-    z=h-t-vr
-    while z-vr>=t:
-        if all(inside(d+vr*math.cos(a),z+vr*math.sin(a)) for a in ang):
-            return z
-        z-=0.005
-    raise ValueError('Valve 1 cannot keep wall_th from the outer surface')
+    z_hi=p.nail_h-t-vr+min(ls)       # just under the ceiling
+    z_lo=t+vr+max(ls)                # just above the floor
+    if ok(z_hi): return z_hi
+    if not ok(z_lo):
+        raise ValueError('Valve 1 cannot keep wall_th from the outer surface')
+    for _ in range(25):
+        zm=(z_lo+z_hi)/2
+        if ok(zm): z_lo=zm
+        else: z_hi=zm
+    return z_lo
 
 
-def make_flat_chip(p):
-    """Construct all continuous cavities before any curvature operation."""
+def make_chip(p):
+    """Build the curved chip directly: lifted slabs intersected with vertical
+    prisms, then every cavity cut once. Returns (solid, spiral path, outline)."""
     face,outline=make_outline(p)
     path,ry=make_spiral_path(p,outline)
-    w=p.channel_w; r=w/2; t=p.wall_th
-    if p.nail_h<=2*t or p.nail_curvature_width<p.nail_w:
+    w=p.channel_w; t=p.wall_th; H=p.nail_h; R=p.top_fillet
+    if H<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
-    yT=tip_y(p)
-    shape=cq.Solid.extrudeLinear(face,cq.Vector(0,0,p.nail_h))
-    # Round all top outline edges, then trim the tip with a vertical plane at
-    # y=tip_y: a flat, sharp-edged tip like a cut nail.
-    if p.top_fillet>0:
-        if p.top_fillet>=p.tip_h:
+    if R>0:
+        if R>=p.tip_h:
             raise ValueError('top_fillet must be smaller than tip_h')
         # A fillet >= a plan-view corner radius degenerates around that corner.
-        if p.back_corner_r>0 and p.top_fillet>p.back_corner_r-0.05:
+        if p.back_corner_r>0 and R>p.back_corner_r-0.05:
             raise ValueError('top_fillet must be smaller than back_corner_r')
-        top=[e for e in shape.Edges()
-             if min(e.startPoint().z,e.endPoint().z)>p.nail_h-1e-6]
-        shape=shape.fillet(p.top_fillet,top)
-    E=trim_extra(p)
-    shape=shape.cut(cq.Solid.makeBox(p.nail_w+2,E+1,p.nail_h+2,
-                                     cq.Vector(-1,yT-E-1,-1)))
-    body=shape
-    # Cavities near the outer wall are clipped to this, rounding the top
-    # outer corner of the affected channels / reservoir concentric to the
-    # top round so the wall stays >= wall_th.
-    keep=inner_body(shape,t) if p.top_fillet>t else None
+    yT=tip_y(p); E=trim_extra(p)
+    curve=bottom_curve(p); y0=curve[0][0]
+    zmax=max(lift_nodes(p)[1])
+    tip_cut=lambda dy: cq.Solid.makeBox(p.nail_w+4,E+3,H+zmax+20,
+                                       cq.Vector(-2,yT+dy-E-3,-10))
 
-    # Tip thins from the bottom: cut everything below the bottom curve
-    # (YZ profile swept along X). The top face stays flat.
-    curve=bottom_curve(p)
-    y0=curve[0][0]
-    bottom_cut=(cq.Workplane('YZ',origin=(-1,0,0)).moveTo(*curve[0])
-                .spline(curve[1:],includeCurrent=True)
-                .lineTo(yT-1,curve[-1][1]).lineTo(yT-1,-1).lineTo(y0,-1)
-                .close().extrude(p.nail_w+2).val())
-    body=body.cut(bottom_cut)
+    # Body: outline prism inside the lifted slab whose bottom thins towards
+    # the tip (top stays at nail_h). Round the top outline edges, then trim
+    # the tip with a vertical plane at y=tip_y: a flat, sharp-edged tip.
+    slab=lifted_slab(p,0,H,curve)
+    shape=tall(face,p).intersect(slab)
+    shape=round_top(shape,H,R,p)
+    shape=shape.cut(tip_cut(0))
+    if not shape.isValid() or len(shape.Solids())!=1:
+        raise RuntimeError('Outer body invalid')
+    body=shape
+
+    # Cavity space: everything >= wall_th inside the outer surface, measured
+    # like the flat design (sides inset, floor and roof shifted vertically).
+    # Its top round has radius R - wall_th, concentric to the outer round.
+    # Rounded before the floor is added: over the taper the space gets
+    # thinner than the round.
+    keep=tall(inset_face(face,t),p).intersect(lifted_slab(p,-4,H-t))
+    keep=round_top(keep,H-t,R-t,p) if R>t else keep
+    keep=keep.cut(tip_cut(t))
+    keep=keep.intersect(lifted_slab(p,t,H+zmax+5,offset_curve(curve,t)))
+    if not keep.isValid() or len(keep.Solids())!=1:
+        raise RuntimeError('Cavity space invalid')
 
     # Two electrode blocks flush with the top surface, on the curved back wall.
     # Fused before the reservoir cut, which trims any overlap into it.
     side=2*t+p.electrode_diameter
     height=3*t+p.electrode_diameter
-    if height>=p.nail_h: raise ValueError('Electrode block too tall')
+    if height>=H: raise ValueError('Electrode block too tall')
     cx=p.nail_w/2
     centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
     if p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
         raise ValueError('Electrode blocks run past the back corners')
     # Inner face reaches past the top round so the block sits on the wall
     # over its full height (the reservoir cut trims anything inside it).
-    reach=max(p.top_fillet,0.0)+0.05
+    reach=max(R,0.0)+0.05
+    # Cut from the body's own slab so the block tops are the same surface as
+    # the body top (separately built copies make the fuse fail).
+    below=lifted_slab(p,-10,H-height)
     for x in centers:
         yw=back_y(x,p)
         yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-reach
-        body=body.fuse(cq.Solid.makeBox(side,yw+side-yi,height,
-             cq.Vector(x-side/2,yi,p.nail_h-height)))
+        rect=box(x-side/2,yi,x+side/2,yw+side)
+        body=body.fuse(tall(rect,p).intersect(slab).cut(below),tol=1e-4)
 
-    # Channels: one prism from the offset centerline polygon.
+    # Channels: one prism from the offset centerline polygon, clipped to the
+    # cavity space (roof, floor following the taper, top round).
     front,connector,hole_xy=make_front_path(p,outline)
     if p.hole_diameter>w:
         raise ValueError('hole_diameter must not exceed channel_w')
     chan_poly=make_channel_polygon(p,outline,path)
-    channel=prism(chan_poly,t,p.nail_h-2*t)
-    if keep is not None: channel=channel.intersect(keep)
-    # Floors follow the rising bottom, staying wall_th thick (normal).
-    fl=offset_curve(curve,t)
     ymin=min(q[1] for q in chan_poly.exterior.coords)
-    open_h=p.nail_h-t-floor_z(ymin,p)
-    if open_h<0.5*(p.nail_h-2*t):
+    open_h=H-t-floor_z(ymin,p)
+    if open_h<0.5*(H-2*t):
         raise ValueError(f'Refill channel too shallow over the taper ({open_h:.2f} mm)')
     if path[-1][1]-p.valve2_diameter/2<y0:
         raise ValueError('Exit hole lies in the taper; shorten taper_l')
-    floor_cut=(cq.Workplane('YZ',origin=(-1,0,0))
-               .polyline([(y0+0.5,t)]+fl)
-               .lineTo(yT-1,fl[-1][1]).lineTo(yT-1,-1).lineTo(y0+0.5,-1)
-               .close().extrude(p.nail_w+2).val())
-    channel=channel.cut(floor_cut)
-    if not channel.isValid():
-        raise RuntimeError('Channel cavity itself is not one valid solid')
+    channel=tall(chan_poly,p).intersect(keep)
+    if not channel.isValid() or len(channel.Solids())!=1:
+        raise RuntimeError('Channel cavity is not one valid solid')
     body=body.cut(channel)
 
-    # Reservoir follows the outline, wall_th inside it (curved electrode wall).
-    res_poly=spiral_frame(p,outline)[-1].simplify(0.003)
-    res=prism(res_poly,t,p.nail_h-2*t)
-    if keep is not None: res=res.intersect(keep)
+    # Reservoir: the cavity space behind y=ry (follows the curved electrode wall).
+    res_poly=spiral_frame(p,outline)[-1]
+    res=keep.intersect(cq.Solid.makeBox(p.nail_w+4,p.nail_l+5-ry,H+zmax+20,
+                                        cq.Vector(-2,ry,-10)))
     body=body.cut(res)
 
-    # Valve 1 runs along +Y, from spiral start into reservoir.
-    # Lowered only as far as needed to keep wall_th under the top round.
+    # Valve 1 runs along +Y, from spiral start into reservoir, as high as the
+    # wall to the outer surface (and the top round) allows.
     sx,sy=path[0]
-    vz=valve1_z(p,outline,sx,sy,ry+0.2)
-    valve1=cq.Solid.makeCylinder(p.valve1_diameter/2,ry+0.2-sy,
-        cq.Vector(sx,sy,vz),cq.Vector(0,1,0))
-    dist=BRepExtrema_DistShapeShape(valve1.wrapped,shape.Shells()[0].wrapped)
-    dist.Perform()
-    if dist.Value()<t-1e-3:
-        raise ValueError(f'Valve 1 only {dist.Value():.3f} mm from the outer surface')
-    body=body.cut(valve1)
+    vz=valve1_z(p,shape,sx,sy,ry+0.2)
+    body=body.cut(cq.Solid.makeCylinder(p.valve1_diameter/2,ry+0.2-sy,
+        cq.Vector(sx,sy,vz),cq.Vector(0,1,0)))
 
-    # Inlet hole through the top wall at the free end of the front channel.
+    # Inlet hole through the top wall at the free end of the front channel,
+    # drilled from above the top down to channel mid-height.
     hx,hy=hole_xy
-    # Drill from above the top down to channel mid-height; below the ceiling
-    # the cylinder lies inside the channel, so it only clears the wall
-    # (needed because the fillet lowers the ceiling near the front).
-    zm=(floor_z(hy,p)+p.nail_h-t)/2
-    hole=cq.Solid.makeCylinder(p.hole_diameter/2,p.nail_h-zm+0.1,
-        cq.Vector(hx,hy,zm),cq.Vector(0,0,1))
-    body=body.cut(hole)
+    zm=(floor_z(hy,p)+H-t)/2+lift(hx,p)
+    body=body.cut(cq.Solid.makeCylinder(p.hole_diameter/2,H+zmax+1-zm,
+        cq.Vector(hx,hy,zm),cq.Vector(0,0,1)))
 
-    # Vertical outlet through bottom wall only, at center of spiral.
-    ex,ey=path[-1]
-    valve2=cq.Solid.makeCylinder(p.valve2_diameter/2,t+0.2,
-        cq.Vector(ex,ey,-0.1),cq.Vector(0,0,1))
-    body=body.cut(valve2)
+    # Vertical outlet through the bottom wall only, at the spiral center.
+    ex,ey=path[-1]; vr2=p.valve2_diameter/2
+    ls=[lift(ex+d,p) for d in (-vr2,0,vr2)]
+    body=body.cut(cq.Solid.makeCylinder(vr2,max(ls)-min(ls)+t+0.2,
+        cq.Vector(ex,ey,min(ls)-0.1),cq.Vector(0,0,1)))
 
     # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
     # through the reservoir's curved inner wall instead of running to the
     # reservoir center, so it never reaches the bottom wall.
     re=p.electrode_diameter/2
     for x in centers:
-        y0=back_y(x,p)+side/2
+        yb0=back_y(x,p)+side/2
         faces=[back_y(x+dx,p,t) for dx in (-re,0,re)]
         face_min,face_max=min(faces),max(faces)
         rx0,rx1=x_limits(res_poly,face_min-0.3)
@@ -517,54 +604,20 @@ def make_flat_chip(p):
             raise ValueError('Electrode bore misses the reservoir')
         # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
         yend=face_min-re/math.sqrt(2)-p.electrode_diameter/2
-        dy=y0-yend
-        if p.nail_h-dy-re/math.sqrt(2) < t:
+        dy=yb0-yend
+        if H-dy-re/math.sqrt(2) < t:
             raise ValueError('45-degree hole would penetrate the bottom wall')
-        if p.nail_h-(y0-face_max)+re*math.sqrt(2) > p.nail_h-t:
+        if H-(yb0-face_max)+re*math.sqrt(2) > H-t:
             raise ValueError('Electrode bore enters above the reservoir ceiling')
         direction=cq.Vector(0,-1,-1).normalized()
         extra=3*p.electrode_diameter
-        origin=cq.Vector(x,y0,p.nail_h)-direction.multiply(extra)
-        drill=cq.Solid.makeCylinder(p.electrode_diameter/2,
-             math.sqrt(2)*dy+extra,origin,direction)
-        body=body.cut(drill)
+        origin=cq.Vector(x,yb0,H+lift(x,p))-direction.multiply(extra)
+        body=body.cut(cq.Solid.makeCylinder(re,math.sqrt(2)*dy+extra,
+                                            origin,direction))
     body=body.clean()
     if not body.isValid() or len(body.Solids())!=1:
-        raise RuntimeError('Flat CAD solid invalid')
+        raise RuntimeError('CAD solid invalid')
     return body,path,outline
-
-
-def bend_by_vertical_sections(flat,p):
-    """CAD-only deformation, no mesh. Piecewise-linear approximation of ellipse.
-    Each X stripe is intersected as a B-Rep solid, transformed by a Z shear,
-    and fused. Both its top and bottom receive the same displacement.
-    """
-    n=p.curvature_sections
-    if n<4: raise ValueError('curvature_sections must be >=4')
-    strips=[]
-    for i in range(n):
-        x0=p.nail_w*i/n
-        x1=p.nail_w*(i+1)/n
-        yT=tip_y(p)
-        slab=cq.Solid.makeBox(x1-x0,p.nail_l-yT+10,p.nail_h+10,
-                              cq.Vector(x0,yT-3,-3))
-        part=flat.intersect(slab)
-        if not part.Solids(): continue
-        z0=curvature(x0,p);z1=curvature(x1,p)
-        slope=(z1-z0)/(x1-x0)
-        offset=z0-slope*x0
-        matrix=cq.Matrix([[1,0,0,0],
-                          [0,1,0,0],
-                          [slope,0,1,offset],
-                          [0,0,0,1]])
-        strips.append(part.transformGeometry(matrix))
-    if not strips: raise RuntimeError('No transformed strips')
-    result=strips[0]
-    for i,part in enumerate(strips[1:],1):
-        result=result.fuse(part)
-        if not result.isValid() or len(result.Solids())!=1:
-            raise RuntimeError(f'Bad stripe fusion at section {i}')
-    return result.clean()
 
 
 def check_real_step(filepath,p,path,outline):
@@ -581,7 +634,7 @@ def check_real_step(filepath,p,path,outline):
     blocked=[]
     for q in samples:
         # Mid-height between the local floor and the ceiling.
-        z=(floor_z(q.y,p)+p.nail_h-p.wall_th)/2+curvature(q.x,p)
+        z=(floor_z(q.y,p)+p.nail_h-p.wall_th)/2+lift(q.x,p)
         if imported.isInside(cq.Vector(q.x,q.y,z),1e-4):
             blocked.append((round(q.x,3),round(q.y,3)))
     if blocked:
@@ -589,13 +642,12 @@ def check_real_step(filepath,p,path,outline):
     return imported,len(samples)
 
 
-if __name__=='__main__':
-    p=Params()
-    flat,path,outline=make_flat_chip(p)
-    curved=bend_by_vertical_sections(flat,p)
+def build(p, name):
+    """Build, export and verify the curved chip as output/<name>.step."""
+    curved,path,outline=make_chip(p)
     OUTPUT_DIR = Path(__file__).resolve().parent.parent / 'output'
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    output = OUTPUT_DIR / 'microfluidic_spiral_v2_VERIFICADO.step'
+    output = OUTPUT_DIR / f'{name}.step'
     cq.exporters.export(curved,str(output))
     reimported,n=check_real_step(output,p,path,outline)
     hc=p.nail_h-2*p.wall_th
@@ -609,3 +661,12 @@ if __name__=='__main__':
           f'~{LineString(front).length*p.channel_w*hc:.0f} uL')
     print(f'Reservoir: ~{res_poly.area*hc:.0f} uL')
     print('Checked cavity samples:',n)
+    return curved
+
+
+if __name__=='__main__':
+    # Per-finger parameters live in spiral_index.py and spiral_thumb.py.
+    from spiral_index import params as index_params
+    from spiral_thumb import params as thumb_params
+    build(index_params(),'spiral_index')
+    build(thumb_params(),'spiral_thumb')
