@@ -13,6 +13,7 @@ def params():
         nail_w=17,
         nail_curvature_width=17,
         nail_curvature_height=4,
+        channel_w=1.4
     )
 
 

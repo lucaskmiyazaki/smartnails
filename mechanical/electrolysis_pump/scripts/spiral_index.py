@@ -6,6 +6,7 @@ from spiral_chip import Params, build
 def params():
     return Params(
         nail_curvature_height=3.2,
+        channel_w=1.4
     )
 
 
