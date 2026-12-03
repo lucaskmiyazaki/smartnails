@@ -10,9 +10,9 @@ SCALE=WIDTH/BASE.nail_curvature_width
 def params():
     # Same curvature shape as the default, scaled to the wider nail.
     return Params(
-        nail_w=WIDTH,
-        nail_curvature_width=BASE.nail_curvature_width*SCALE,
-        nail_curvature_height=BASE.nail_curvature_height*SCALE,
+        nail_w=17,
+        nail_curvature_width=17,
+        nail_curvature_height=4,
     )
 
 

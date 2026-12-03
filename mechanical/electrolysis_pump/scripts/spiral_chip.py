@@ -15,7 +15,7 @@ import math
 import numpy as np
 import cadquery as cq
 from shapely.ops import polylabel
-from shapely.geometry import LineString, Polygon, box
+from shapely.geometry import LineString, Point, Polygon, box
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
@@ -26,28 +26,29 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 class Params:
     nail_w: float = 15.0         # maximum width
     nail_l: float = 21.0         # back apex (center of back arc) at y = nail_l
-    nail_h: float = 4.0
+    nail_h: float = 3.6
     back_w: float = 12         # width at the back corners
     tip_w: float = 10.5          # width of the flat tip
     widest_from_tip: float = 11.0 # distance from tip end to widest point
     tip_l: float = 4.0           # tip length from the spiral front (y=0), refill channel included
-    tip_h: float = 2           # thickness at the tip end
+    tip_h: float = 1.7           # thickness at the tip end
     taper_l: float = 6.5         # bottom starts rising this far back from the tip end
     back_curvature: float = 1.5  # sagitta of the back (electrode) wall arc, 0 = straight
     back_corner_r: float = 2   # 2D round on the back corners (0 = off)
-    wall_th: float = 0.60
-    channel_w: float = 1.25
+    wall_th: float = 0.5
+    channel_w: float = 1.3
     reservoir_w: float = 6.0     # reservoir depth (Y) at the center
     valve1_diameter: float = 0.65
     valve2_diameter: float = 0.8
     hole_diameter: float = 0.7   # top inlet hole on the front channel
     electrode_diameter: float = 0.85
     electrode_distance: float = 5.9
+    electrode_block_drop: float = 0.05  # block tops sit this far below the nail top (> 0, see make_chip)
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24 # ellipse sample points across the width for the lift spline
     front_connect_right: bool = True  # front channel joins spiral on +X side
-    top_fillet: float = 1.9      # round on the top outline edges (0 = off); the tip end is a plain cut
+    top_fillet: float = 1.6      # round on the top outline edges (0 = off); the tip end is a plain cut
 
 
 def curvature(x, p):
@@ -205,10 +206,12 @@ def sample_polyline(pts, ds=0.1, s0=0.0):
     return np.array(out),np.array(arc)
 
 
-def clearance_ok(pa, sa, pb, sb, pitch):
-    """Points >= 2*pitch apart along the path must be >= pitch apart in space."""
+def clearance_ok(pa, sa, pb, sb, pitch, slack=0.0):
+    """Points >= 2*pitch apart along the path must be >= pitch apart in space.
+    `slack` also checks pairs slightly closer along the path, so a search
+    sampled differently still passes the final check."""
     d=np.hypot(pa[:,None,0]-pb[None,:,0],pa[:,None,1]-pb[None,:,1])
-    far=np.abs(sa[:,None]-sb[None,:])>=2*pitch-1e-9
+    far=np.abs(sa[:,None]-sb[None,:])>=2*pitch-slack-1e-9
     return bool((d[far]>=pitch-1e-6).all())
 
 
@@ -280,7 +283,7 @@ def make_spiral_path(p, outline):
 
     # Ending: longest prefix that can be routed to a center point.
     centers=[polylabel(rings[j]['poly'],1e-3) for j in {used,min(used+1,len(rings)-1)}]
-    pa,sa=sample_polyline(path)
+    pa,sa=sample_polyline(path,0.05)
     cum=[0.0]
     for a,b in zip(path,path[1:]): cum.append(cum[-1]+math.dist(a,b))
     Rck=Rc.buffer(1e-6)
@@ -295,9 +298,9 @@ def make_spiral_path(p, outline):
                 full=[pt for j,pt in enumerate(full) if j==0 or math.dist(pt,full[j-1])>1e-7]
                 if len(full)<2: continue
                 if not LineString(full).within(Rck): continue
-                rb,sbb=sample_polyline(full,0.1,cum[i])
-                if not clearance_ok(rb,sbb,pa[keep],sa[keep],pitch): continue
-                if not clearance_ok(rb,sbb,rb,sbb,pitch): continue
+                rb,sbb=sample_polyline(full,0.05,cum[i])
+                if not clearance_ok(rb,sbb,pa[keep],sa[keep],pitch,0.15): continue
+                if not clearance_ok(rb,sbb,rb,sbb,pitch,0.15): continue
                 L=sbb[-1]
                 if best is None or L>best[0]:
                     best=(L,path[:i+1]+full[1:])
@@ -432,22 +435,28 @@ def tall(face_or_poly, p):
                                   ).translate(cq.Vector(0,0,-5))
 
 
-def inset_face(face, d, n=400, pieces=8):
-    """Planar face inset by d: splines through points of the shapely buffer,
-    evenly spaced along it (a single periodic spline, or tangents forced at
-    the joins, makes the top round fail)."""
-    pts=face.outerWire().positions(np.linspace(0,1,2400,endpoint=False))
+def inset_face(face, d, step=0.2):
+    """Planar face inset by d: the shapely buffer of the outline, split where
+    the outline's own edges meet and fitted with one spline per piece. (A
+    single periodic spline, or joins at arbitrary places, make the top round
+    fail; OCC's 2D offset fails on this wire.)"""
+    w=face.outerWire()
+    pts=w.positions(np.linspace(0,1,2400,endpoint=False))
     ring=Polygon([(q.x,q.y) for q in pts]).buffer(0).buffer(-d).exterior
     L=ring.length
-    V=[cq.Vector(v.x,v.y,0) for v in (ring.interpolate(L*i/n) for i in range(n))]
-    k=n//pieces
-    edges=[cq.Edge.makeSpline([V[i%n] for i in range(j*k,(j+1)*k+1 if j<pieces-1 else n+1)])
-           for j in range(pieces)]
+    cuts=sorted({round(ring.project(Point(v.X,v.Y)),6) for v in w.Vertices()})
+    cuts=[c for i,c in enumerate(cuts) if i==0 or c-cuts[i-1]>0.5]
+    edges=[]
+    for a,b in zip(cuts,cuts[1:]+[cuts[0]+L]):
+        k=max(3,int(np.ceil((b-a)/step)))
+        P=[ring.interpolate((a+(b-a)*i/k)%L) for i in range(k+1)]
+        edges.append(cq.Edge.makeSpline([cq.Vector(q.x,q.y,0) for q in P]))
     return cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
 
 
-def round_top(shape, z_top, r, p):
-    """Fillet every edge of the lifted top surface (flat-design height z_top)."""
+def round_top(shape, z_top, r, p, inset=0.0):
+    """Fillet every edge of the lifted top surface (flat-design height z_top).
+    `inset`: how much smaller r is than top_fillet (for the error message)."""
     if r<=0: return shape
     def on_top(f):
         if f.geomType()=='PLANE': return False
@@ -455,9 +464,36 @@ def round_top(shape, z_top, r, p):
         return abs(c.z-(z_top+lift(c.x,p)))<1e-3
     edges=[e for f in shape.Faces() if on_top(f) for e in f.Edges()]
     if not edges: raise RuntimeError('No top edges to round')
-    out=shape.fillet(r,edges)
-    if not out.isValid(): raise RuntimeError('Top round invalid')
-    return out
+
+    def attempt(rr):
+        try:
+            out=shape.fillet(rr,edges)
+            return out if out.isValid() else None
+        except Exception:
+            return None
+
+    out=attempt(r)
+    if out is not None: return out
+    # The round fails where the arch drops steeply at the sides. Find the
+    # largest top_fillet that still fits, in 0.1 mm steps, for the message.
+    fit=None
+    for k in range(1,int(r/0.1)):
+        if attempt(r-0.1*k) is not None:
+            fit=round(r-0.1*k+inset,2); break
+    W=p.nail_w
+    slope=math.degrees(math.atan(max(abs(lift(0.02,p)-lift(0,p)),
+                                     abs(lift(W,p)-lift(W-0.02,p)))/0.02))
+    which='top round' if inset==0 else 'inner top round (cavity clearance)'
+    hint=(f'The nearest smaller top_fillet that works is {fit} mm.' if fit
+          else 'No top_fillet down to 0.1 mm works.')
+    raise ValueError(
+        f'top_fillet={p.top_fillet} mm could not be built on this nail '
+        f'curvature ({which} failed). The top drops at about {slope:.0f} deg '
+        f'at the sides (nail_curvature_height={p.nail_curvature_height}, '
+        f'nail_curvature_width={p.nail_curvature_width}); large rounds fail '
+        f'there, and OpenCascade also fails at some sizes in between. {hint} '
+        f'Change top_fillet (smaller, or try 0.1 mm either way) or lower '
+        f'nail_curvature_height.')
 
 
 def valve1_z(p, shape, sx, y0, y1):
@@ -518,17 +554,22 @@ def make_chip(p):
     # Cavity space: everything >= wall_th inside the outer surface, measured
     # like the flat design (sides inset, floor and roof shifted vertically).
     # Its top round has radius R - wall_th, concentric to the outer round.
+    # Sides inset 0.01 more: the outer spiral loop sits exactly wall_th in,
+    # and exactly coincident side faces make the channel cut come out empty.
     # Rounded before the floor is added: over the taper the space gets
     # thinner than the round.
-    keep=tall(inset_face(face,t),p).intersect(lifted_slab(p,-4,H-t))
-    keep=round_top(keep,H-t,R-t,p) if R>t else keep
+    ti=t+0.01
+    keep=tall(inset_face(face,ti),p).intersect(lifted_slab(p,-4,H-t))
+    keep=round_top(keep,H-t,R-ti,p,ti) if R>ti else keep
     keep=keep.cut(tip_cut(t))
     keep=keep.intersect(lifted_slab(p,t,H+zmax+5,offset_curve(curve,t)))
     if not keep.isValid() or len(keep.Solids())!=1:
         raise RuntimeError('Cavity space invalid')
 
-    # Two electrode blocks flush with the top surface, on the curved back wall.
-    # Fused before the reservoir cut, which trims any overlap into it.
+    # Two electrode blocks on the curved back wall, their tops
+    # electrode_block_drop below the nail top. Exactly flush tops leave
+    # hairline faces where the top round blends into the top, which break the
+    # STEP file. Fused before the reservoir cut, which trims any overlap into it.
     side=2*t+p.electrode_diameter
     height=3*t+p.electrode_diameter
     if height>=H: raise ValueError('Electrode block too tall')
@@ -538,15 +579,15 @@ def make_chip(p):
         raise ValueError('Electrode blocks run past the back corners')
     # Inner face reaches past the top round so the block sits on the wall
     # over its full height (the reservoir cut trims anything inside it).
-    reach=max(R,0.0)+0.05
-    # Cut from the body's own slab so the block tops are the same surface as
-    # the body top (separately built copies make the fuse fail).
-    below=lifted_slab(p,-10,H-height)
+    reach=max(R,0.0)+0.3
+    if not 0<p.electrode_block_drop<height:
+        raise ValueError('electrode_block_drop must be > 0 and below the block height')
+    blk=lifted_slab(p,H-height,H-p.electrode_block_drop)
     for x in centers:
         yw=back_y(x,p)
         yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-reach
         rect=box(x-side/2,yi,x+side/2,yw+side)
-        body=body.fuse(tall(rect,p).intersect(slab).cut(below),tol=1e-4)
+        body=body.fuse(tall(rect,p).intersect(blk))
 
     # Channels: one prism from the offset centerline polygon, clipped to the
     # cavity space (roof, floor following the taper, top round).
