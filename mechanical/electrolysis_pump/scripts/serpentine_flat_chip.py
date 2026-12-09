@@ -12,6 +12,7 @@ Two versions:
           the side and back walls and ends flush with the rest of the top.
           A U-shaped rim under the lid (sides and back, open at the front so
           it stays clear of valve 1) locates it inside the reservoir walls.
+          A short ledge on the valve 1 wall supports the front edge of the lid.
 
 Coordinates: x across the width, y from the outlet (front, y=0) to the back
 wall, z up from the bottom face.
@@ -38,6 +39,8 @@ class Params:
     lid_clearance: float = 0.10   # gap per side between lid and chip (glue)
     lid_rim_w: float = 0.50       # width of the locating rim under the lid
     lid_rim_h: float = 0.40       # how far the rim reaches into the reservoir
+    lid_support_depth: float = 0.80  # ledge projection into reservoir
+    lid_support_h: float = 0.50      # ledge thickness below lid
     lid_rim_front_gap: float = 1.0  # rim starts this far behind the front wall
 
 
@@ -101,9 +104,21 @@ def make_chip(p, open_top=False):
     chip=chip.cut(serpentine(p, m))
     chip=chip.cut(box(t, W-t, ry, ry+p.reservoir_w, t, H-t))
 
-    # Valve 1: from the end of the last run into the reservoir, at the roof.
+    # Open version: short, full-width ledge from the valve 1 wall,
+    # with its top flush with the lid underside.
+    if open_top:
+        d=p.lid_support_depth; h=p.lid_support_h
+        if not p.lid_clearance<d<=min(p.reservoir_w, p.lid_rim_front_gap):
+            raise ValueError('Lid support must reach under the lid but clear its rim')
+        if not 0<h<=H-t-(H/2+p.valve1_diameter/2):
+            raise ValueError('Lid support would block valve 1')
+        chip=chip.fuse(box(t, W-t, ry-t/2, ry+d, H-t-h, H-t))
+
+    # Valve 1: horizontal bore centered vertically in the reservoir wall.
     r1=p.valve1_diameter/2
-    chip=chip.cut(cylinder_y(m['xl'], m['ybot'], ry+0.01, H-t-r1, p.valve1_diameter))
+    if H/2-r1<t or H/2+r1>H-t:
+        raise ValueError('Valve 1 bore does not fit the reservoir height')
+    chip=chip.cut(cylinder_y(m['xl'], m['ybot'], ry+0.01, H/2, p.valve1_diameter))
 
     # Outlet: tube on the front wall, hole through it into the first run.
     ro=p.valve2_diameter/2+t
@@ -138,7 +153,7 @@ def make_lid(p, m):
         raise ValueError('lid_rim_h is deeper than the reservoir')
     lid=box(0, W, ry+c, L, H-t, H)
     xi0=t+c; xi1=W-t-c; yi1=L-t-c; yi0=ry+p.lid_rim_front_gap
-    # Valve 1 sits at the reservoir's front left corner under the roof.
+    # Valve 1 sits at mid-height on the reservoir front left wall.
     if yi0<ry+p.valve1_diameter+c:
         raise ValueError('Lid rim would block valve 1; raise lid_rim_front_gap')
     for q in (box(xi0, xi0+rw, yi0, yi1, zr, H-t),       # left
@@ -159,7 +174,7 @@ def check_cavities(chip, p, m, open_top):
         x0=m['xc'] if i==0 else m['xl']
         pts+=[(x0+(m['xr']-x0)*k/4, yc, zc) for k in range(5)]
     ry=m['res_y']
-    pts+=[(p.nail_w/2, ry+p.reservoir_w/2, zc), (m['xl'], (m['ybot']+ry)/2, p.nail_h-p.wall_th-p.valve1_diameter/2)]
+    pts+=[(p.nail_w/2, ry+p.reservoir_w/2, zc), (m['xl'], (m['ybot']+ry)/2, zc)]
     blocked=[q for q in pts if chip.isInside(cq.Vector(*q), 1e-4)]
     if blocked:
         raise RuntimeError(f'Cavity blocked at {blocked}')
@@ -186,6 +201,7 @@ if __name__=='__main__':
     opened, m=make_chip(p, open_top=True)
     lid=make_lid(p, m)
     overlap=opened.intersect(lid).Volume() if opened.intersect(lid).Solids() else 0.0
+    # The ledge must contact the lid underside without volumetric overlap.
     if overlap>1e-6:
         raise RuntimeError(f'Lid overlaps the chip by {overlap:.4f} mm3')
     n=check_cavities(opened.fuse(lid), p, m, True)
