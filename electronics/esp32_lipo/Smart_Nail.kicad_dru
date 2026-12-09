@@ -1,11 +1,16 @@
 (version 1)
-# Single-sided, hand-made friendly board: keep copper 0.3 mm apart and from the edge.
+# Single-sided, hand-made board (dry film + ferric chloride): wide tracks and
+# gaps so it etches reliably. Edge clearance stays 0.3 mm: the XIAO pin rings
+# sit 0.48 mm from the outline (fixed by the XIAO pin spacing).
 (rule "edge clearance"
   (constraint edge_clearance (min 0.3mm)))
 # Applies to everything on the copper side, including the etched copper text labels.
 (rule "diy clearance"
   (layer "B.Cu")
-  (constraint clearance (min 0.3mm)))
+  (constraint clearance (min 0.7mm)))
+(rule "diy track width"
+  (layer "B.Cu")
+  (constraint track_width (min 0.7mm)))
 (rule "single sided"
   (layer "F.Cu")
   (condition "A.Type == 'Track' || A.Type == 'Via' || A.Type == 'Zone'")
