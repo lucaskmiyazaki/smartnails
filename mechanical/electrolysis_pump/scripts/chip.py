@@ -205,3 +205,66 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
         if len(piece.Solids()) != 1 or not piece.isValid():
             raise RuntimeError('Each chip part must be a single valid solid')
     return main, shell
+
+
+def main(argv=None):
+    """Build and export STEP files from the command line."""
+    import argparse
+    import json
+    import math
+    from pathlib import Path
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument('--shape', choices=('index', 'thumb', 'flat'), default='index')
+    parser.add_argument('--channel-shape', choices=('serpentine', 'spiral'),
+                        default='serpentine')
+    parser.add_argument('--inverse', action='store_true', help='Put the reservoir at the tip')
+    parser.add_argument('--detachable', action='store_true', help='Export a separate reservoir shell')
+    parser.add_argument('--baffle', action='store_true', help='Add reservoir baffles')
+    parser.add_argument('--param', action='append', default=[], metavar='NAME=VALUE',
+                        help='Override a numeric or boolean parameter (repeatable)')
+    parser.add_argument('--output', type=Path, metavar='FILE.step',
+                        help='Main STEP path (default: component output directory)')
+    args = parser.parse_args(argv)
+
+    overrides = {}
+    for item in args.param:
+        name, sep, value = item.partition('=')
+        if not sep or not name.isidentifier() or name in {
+            'shape', 'channel_shape', 'inverse', 'detachable', 'baffle',
+        }:
+            parser.error(f'invalid parameter override {item!r}')
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            parser.error(f'expected a number or boolean in {item!r}')
+        if type(parsed) not in (int, float, bool) or (
+            isinstance(parsed, float) and not math.isfinite(parsed)
+        ):
+            parser.error(f'expected a number or boolean in {item!r}')
+        overrides[name] = parsed
+
+    output = args.output
+    if output is None:
+        parts = [args.shape, args.channel_shape]
+        parts.extend(flag for flag in ('inverse', 'detachable', 'baffle') if getattr(args, flag))
+        output = Path(__file__).resolve().parents[1] / 'output' / ('_'.join(parts) + '.step')
+    if output.suffix.lower() not in ('.step', '.stp'):
+        parser.error('--output must end in .step or .stp')
+
+    try:
+        body, shell = build_chip(args.shape, args.channel_shape, args.inverse,
+                                 args.detachable, args.baffle, **overrides)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        cq.exporters.export(body, str(output), exportType='STEP')
+        print(output.resolve())
+        if shell is not None:
+            shell_output = output.with_stem(output.stem + '_reservoir')
+            cq.exporters.export(shell, str(shell_output), exportType='STEP')
+            print(shell_output.resolve())
+    except (TypeError, ValueError, RuntimeError, OSError) as exc:
+        parser.exit(1, f'{parser.prog}: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()

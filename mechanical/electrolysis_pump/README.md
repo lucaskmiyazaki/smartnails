@@ -4,35 +4,23 @@ The resin-printed chip sits on the nail. Two Ni200 electrodes generate gas in a 
 
 ## Generate a STEP model
 
-Install the dependencies with `python -m pip install cadquery shapely`. Start Python from `mechanical/electrolysis_pump/scripts/` and import `build_chip` from [chip.py](scripts/chip.py).
+Install the dependencies with `python -m pip install cadquery shapely`, then run these commands from `mechanical/electrolysis_pump/scripts/`.
 
-```python
-from pathlib import Path
-
-import cadquery as cq
-from chip import build_chip
-
-output = Path("../output")
-output.mkdir(exist_ok=True)
-
-# Default index serpentine, one piece.
-main, _ = build_chip()
-cq.exporters.export(main, str(output / "index_serpentine.step"))
-
-# Inverse thumb serpentine with a detachable reservoir and a narrower channel.
-main, shell = build_chip(
-    shape="thumb",
-    channel_shape="serpentine",
-    inverse=True,
-    detachable=True,
-    baffle=True,
-    channel_w=1.35,
-)
-cq.exporters.export(main, str(output / "thumb_inverse_main.step"))
-cq.exporters.export(shell, str(output / "thumb_inverse_reservoir.step"))
+```sh
+python chip.py
+python chip.py --shape thumb --inverse --detachable --baffle --param channel_w=1.35
+python chip.py --shape flat --channel-shape spiral --output ../output/flat_spiral.step
+python chip.py --help
 ```
 
-`build_chip()` returns `(main, reservoir_shell)` in assembled coordinates. The shell is `None` for a one-piece build. For a flat spiral, use `build_chip(shape="flat", channel_shape="spiral")`.
+By default, STEP files go to the component’s `output/` directory. A detachable
+reservoir is exported alongside the main file with `_reservoir` appended to
+its name. Repeat `--param NAME=VALUE` to override multiple dimensions.
+
+For Python code, import `build_chip` from [chip.py](scripts/chip.py). It returns
+`(main, reservoir_shell)` as CadQuery solids in assembled coordinates. The shell
+is `None` for a one-piece build. Run the [library example](scripts/utils/example.py)
+with `python -m utils.example` to build and export an index and a detachable thumb.
 
 | Option | Default | Effect |
 |---|---|---|
