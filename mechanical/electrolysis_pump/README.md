@@ -1,10 +1,8 @@
 # Electrolysis pump – spiral chip
 
-Resin-printed microfluidic pump that sits on the nail. Two Ni200 electrodes split water in a
-Na₂SO₄ reservoir. The H₂ gas pushes the liquid stored in a spiral channel out through an exit
-hole on the underside.
-`serpentine_chip.py` is an earlier variant with a serpentine channel instead of the spiral.
-It uses the same principle and is not covered here.
+Resin-printed microfluidic pump that sits on the nail. Two Ni200 electrodes split water in a Na₂SO₄ reservoir. The H₂ gas pushes the liquid stored in a spiral channel out through an exit hole on the underside.
+
+`serpentine_chip.py` is an earlier variant with a serpentine channel instead of the spiral. It uses the same principle and is not covered here.
 
 Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `shapely`). It writes `output/microfluidic_spiral_v2_VERIFICADO.step`.
 
@@ -41,24 +39,28 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 
 Wear nitrile gloves. Uncured resin and isopropanol (IPA) are irritants.
 
+> The following AI-enhanced assembly photographs show the earlier serpentine chip, not the spiral geometry. They are illustrative references only.
+
 1. **Print** with the settings above.
+
+   <img src="images/01_empty_chip.png" alt="Empty printed serpentine chip" width="700">
+
 2. **Wash.** IPA bath on the magnetic stirrer for **5 min**.
-3. **Flush the channels.** Using a syringe with a **23 G needle**, push IPA through every opening
-   (refill hole, exit hole, both electrode holes) until it comes out clean.
-4. **Dry and check.** Blow air through, or suck the liquid out, until no liquid is left. Each opening
-   should pass air freely; a blocked channel won't clear later.
-5. **Fill the reservoir with Na₂SO₄ solution** through an electrode hole. Leave a **small air pocket
-   next to valve 1**, the reservoir outlet on the refill-hole side.
-   - Concentration: saturated is roughly 28 g anhydrous Na₂SO₄ per 100 mL water at 25 °C (≈2 M).
-     Solubility drops steeply below about 20–25 °C, so a saturated solution can crystallize when
-     it cools and block the 0.65 mm valve. About 14 g per 100 mL (≈1 M) conducts well and is safer.
-     These are approximate; check against your salt's datasheet.
+3. **Flush the channels.** Using a syringe with a **23 G needle**, push IPA through every opening (refill hole, exit hole, both electrode holes) until it comes out clean.
+4. **Dry and check.** Blow air through, or suck the liquid out, until no liquid is left. Each opening should pass air freely; a blocked channel won't clear later.
+5. **Fill the reservoir with Na₂SO₄ solution** through an electrode hole. Leave a **small air pocket next to valve 1**, the reservoir outlet on the refill-hole side.
+   - Concentration: saturated is roughly 28 g anhydrous Na₂SO₄ per 100 mL water at 25 °C (≈2 M). Solubility drops steeply below about 20–25 °C, so a saturated solution can crystallize when it cools and block the 0.65 mm valve. About 14 g per 100 mL (≈1 M) conducts well and is safer. These are approximate; check against your salt's datasheet.
    - Decahydrate (Glauber's salt) needs **2.27×** the mass of anhydrous salt.
-6. **Electrodes.** Insert **Ni200 wire** into both electrode holes: **20 AWG (0.81 mm)** for the
-   0.85 mm holes. Use 21 AWG (0.72 mm) if the printed holes come out tight. Seal both holes with
-   super glue.
-7. **Load the liquid.** Inject it through the **refill hole** until it almost reaches the **exit hole**.
-   Seal the refill hole with super glue.
-8. **Wire it up.** The **electrode next to valve 1** (same side as the refill hole) is the
-   **cathode**, which makes H₂. Connect it to the **negative** side, `P-` on the
-   [ESP32 board](../../electronics/esp32_lipo/README.md). The other electrode (anode, O₂) goes to `P+`.
+
+   <img src="images/02_cotton_and_tweezers.png" alt="Cotton and tweezers beside the earlier chip" width="700">
+
+   <img src="images/03_syringe.png" alt="Needle positioned near the reservoir" width="700">
+
+6. **Electrodes.** Insert **Ni200 wire** into both electrode holes: **20 AWG (0.81 mm)** for the 0.85 mm holes. Use 21 AWG (0.72 mm) if the printed holes come out tight. Seal both holes with super glue.
+7. **Load the liquid.** Inject it through the **refill hole** until it almost reaches the **exit hole**. Seal the refill hole with super glue.
+
+   <img src="images/04_filled_chip.png" alt="Chip with red liquid in the storage channel" width="700">
+
+8. **Wire it up.** The **electrode next to valve 1** (same side as the refill hole) is the **cathode**, which makes H₂. Connect it to the **negative** side, `P-` on the [ESP32 board](../../electronics/esp32_lipo/README.md). The other electrode (anode, O₂) goes to `P+`.
+
+   <img src="images/05_electrodes.png" alt="Filled chip with two installed electrodes" width="700">
