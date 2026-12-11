@@ -2,7 +2,10 @@
 import cadquery as cq
 from shapely.geometry import box
 
-from .spiral_chip import bottom_curve, inset_face, lifted_slab, offset_curve, round_top, tall, tip_y
+from .spiral_chip import (
+    ROOF_CUT_CLEARANCE, bottom_curve, cuticle_curve, inset_face, lifted_slab, offset_curve, round_top,
+    tall, tip_roof_clip, tip_y,
+)
 
 
 def vertical_bore(x, y, z0, z1, diameter):
@@ -30,13 +33,21 @@ def lap_joint(chip, shell_region, midwall_envelope, overlap, glue_gap, wall_th):
 
 def tapered_envelope(p, face):
     tip = tip_y(p)
+    rear = cuticle_curve(p)
     def midwall_envelope(depth):
         envelope = tall(inset_face(face, depth), p).intersect(
             lifted_slab(p, -4, p.nail_h - depth)
         )
         envelope = round_top(envelope, p.nail_h - depth, p.top_fillet - depth, p, depth)
-        return envelope.intersect(
+        envelope = envelope.intersect(
             tall(box(-1, tip + depth, p.nail_w + 1, p.nail_l + 1), p),
             lifted_slab(p, depth, p.nail_h * 2, offset_curve(bottom_curve(p), depth)),
         )
+        if rear:
+            envelope = envelope.intersect(lifted_slab(
+                p, -4, p.nail_h - depth + ROOF_CUT_CLEARANCE, rear_roof=offset_curve(rear, -depth)
+            )).clean()
+        if p.tip_top_taper_l:
+            envelope = envelope.intersect(tip_roof_clip(p,depth)).clean()
+        return envelope
     return midwall_envelope

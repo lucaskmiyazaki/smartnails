@@ -9,6 +9,7 @@ Install the dependencies with `python -m pip install cadquery shapely`, then run
 ```sh
 python chip.py
 python chip.py --shape thumb --inverse --detachable --baffle --param channel_w=1.35
+python chip.py --shape thumb --channel-shape spiral --baffle --electrode-x-offsets -2.95 0
 python chip.py --shape flat --channel-shape spiral --output ../output/flat_spiral.step
 python chip.py --help
 ```
@@ -24,7 +25,8 @@ For Python code, import `build_chip` from [chip.py](scripts/chip.py). It returns
 `(main, reservoir_shell)` as CadQuery solids in assembled coordinates. The shell
 is `None` for a one-piece build. The [library example](scripts/example.py)
 uses `export_chip()` to build, export, and print a summary in one call. Run
-`python example.py` to export a baffled thumb spiral.
+`python example.py` to export the asymmetric baffled thumb spiral and the
+other example variants.
 Set `detachable=True` in the thumb example to also export its reservoir shell.
 
 | Option | Default | Effect |
@@ -34,15 +36,20 @@ Set `detachable=True` in the thumb example to also export its reservoir shell.
 | `inverse` | `False` | Set to `True` for a tip reservoir and a rear-facing outlet through the cuticle wall. |
 | `detachable` | `False` | Set to `True` for a separate reservoir shell with a stepped lap joint. |
 | `baffle` | `False` | Set to `True` for two ribs inside the reservoir. |
+| `electrode_block` | Automatic | Regular chips use rear blocks. Inverse chips use bare top bores. Override with `--electrode-block` or `--no-electrode-block`. |
 | `loop_n` | `None` | Fit as many serpentine loops as the available length allows, or give an explicit loop count. |
 
 With `inverse=False`, the reservoir is at the cuticle end. Two blocks on the
-rear wall hold the 45° electrode bores. The serpentine outlet faces through
+rear wall hold the 45° electrode bores when blocks are enabled. Without
+blocks, the electrode bores enter from the top. The serpentine outlet faces through
 the tip wall. The regular spiral has a center underside outlet and a top
 refill hole near the tip, with a separate channel feeding the outer spiral.
 Inverse variants use top-entry electrodes at the tip. The inverse spiral
 routes its outlet above the storage passes. When enabled, the two baffle
 segments sit between the reservoir valve and its nearest electrode.
+One-piece reservoirs also have two short separator ribs between the
+electrodes. Each rib is 0.65 mm long and the gap between them is 1.30 mm.
+The ribs help keep the inserted electrode wires apart.
 
 ## Default dimensions
 
@@ -55,7 +62,9 @@ All dimensions are in mm. Pass overrides as keyword arguments, for example `buil
 | Body thickness before adding the arch | `nail_h` | 3.3 |
 | Arch height | `nail_curvature_height` | Index 3.2, thumb 4.0, flat 0 |
 | Wall, roof, and floor thickness | `wall_th` | 0.4 |
-| Tip thickness and taper length | `tip_h`, `taper_l` | 1.5 and 6.5 on index and thumb. Flat has uniform thickness. |
+| Tip underside profile | `tip_h`, `taper_l` | 1.5 original tip thickness and a 6.5 underside taper on index and thumb. |
+| Feathered tip top | `tip_top_taper_l` | The top follows a 5.0 elliptical blend and meets the original underside at the tip. Set to 0 for the original trimmed tip. |
+| Cuticle edge thickness and taper length | `back_edge_h`, `back_taper_l` | An elliptical top blends from a zero-thickness cuticle rim into full thickness over 5.0 on index and thumb. The underside follows the original arch. Set `back_taper_l=0` for an untapered rear. |
 | Back and tip outline widths | `back_w`, `tip_w` | 12.0 and 10.5 on index and thumb |
 | Top edge fillet | `top_fillet` | 1.4 on index and thumb, 0 on flat |
 | Channel width | `channel_w` | 1.4 |
@@ -63,7 +72,9 @@ All dimensions are in mm. Pass overrides as keyword arguments, for example `buil
 | Reservoir valve and outlet diameters | `valve1_diameter`, `valve2_diameter` | 0.65 and 0.80 |
 | Top refill hole diameter | `hole_diameter` | 0.70 near the tip on the regular spiral |
 | Electrode hole diameter and spacing | `electrode_diameter`, `electrode_distance` | 0.85 and 5.9 center to center |
+| Individual electrode positions | `electrode_x_offsets` | Defaults to symmetric. Pass `(-2.95, 0.0)` to keep the left bore offset and put the right bore on center. |
 | Rear electrode block top offset | `electrode_block_drop` | 0.05 below the top surface on regular builds |
+| Rear electrode block bottom fillet | `electrode_block_bottom_fillet` | 0.35 on the lower rear edge |
 | Detachable joint overlap and glue gap | `overlap`, `glue_gap` | 0.65 and 0.05 |
 | Reservoir baffle gap | `baffle_gap` | 0.65 |
 

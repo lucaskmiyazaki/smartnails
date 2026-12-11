@@ -21,6 +21,11 @@ from shapely.ops import unary_union
 from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipeShell
 from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepAdaptor import BRepAdaptor_Curve
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
+
+# Keep the roof cutter just above the untouched top to avoid coincident faces.
+ROOF_CUT_CLEARANCE = 0.001
 
 @dataclass
 class Params:
@@ -44,6 +49,10 @@ class Params:
     electrode_diameter: float = 0.85
     electrode_distance: float = 5.9
     electrode_block_drop: float = 0.05  # block tops sit this far below the nail top (> 0, see make_chip)
+    electrode_block_bottom_fillet: float = 0.0
+    back_edge_h: float = 0.0    # cuticle edge thickness
+    back_taper_l: float = 0.0  # 0 disables the top taper
+    tip_top_taper_l: float = 0.0  # 0 keeps the original trimmed tip
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24 # ellipse sample points across the width for the lift spline
@@ -91,10 +100,29 @@ def offset_curve(pts, d):
     return [tuple(q) for q in a+d*nrm]
 
 
+def cuticle_curve(p):
+    """Rear roof profile from the cuticle edge toward the full-height body."""
+    if p.back_taper_l == 0:
+        return None
+    if not 0 <= p.back_edge_h <= p.nail_h - p.top_fillet:
+        raise ValueError('back_edge_h must fit below the rear top round')
+    start = p.nail_l - p.back_taper_l
+    if p.back_taper_l <= 0 or start <= tip_y(p) + p.taper_l:
+        raise ValueError('back_taper_l must leave room between the two tapers')
+    # Extend a nominal zero edge slightly through the bottom so the boolean
+    # closes at a real intersection instead of two coincident rim edges.
+    edge = p.back_edge_h if p.back_edge_h else -0.02
+    top = p.nail_h + ROOF_CUT_CLEARANCE
+    return [(start + p.back_taper_l * math.sin(theta),
+             edge + (top - edge) * math.cos(theta))
+            for theta in np.linspace(math.pi / 2, 0, 32)]
+
+
 def floor_z(y, p):
     """Channel floor height at y: wall_th above the (rising) bottom."""
     fl=offset_curve(bottom_curve(p),p.wall_th)[::-1]   # ascending y
-    if y>=fl[-1][0]: return p.wall_th
+    if y >= fl[-1][0]:
+        return p.wall_th
     return float(np.interp(y,[q[0] for q in fl],[q[1] for q in fl]))
 
 
@@ -386,28 +414,48 @@ def lift(x, p):
     return float(np.interp(x,xs,zs))
 
 
-def lifted_slab(p, z_bot, z_top, floor=None):
+def lifted_slab(p, z_bot, z_top, floor=None, *, rear_roof=None, follow_cuticle=True):
     """Solid between z_bot and z_top (flat-design heights), lifted by lift(x),
     spanning every x and y of the chip. `floor`: optional (y, z) points with
     y descending, from y where z == z_bot towards the tip; the bottom follows
-    them and stays at their last height past the end. Built as one YZ section
-    translated (not rotated) along the lift curve."""
-    x0=-1.0; dz=lift(x0,p)
+    them and stays at their last height past the end. `rear_roof` runs from
+    the back edge toward the center. The YZ section translates along the lift."""
+    spine=lift_edge(p)
+    if rear_roof and follow_cuticle and p.back_curvature:
+        # Preserve the original XZ arch exactly. Bend only the sweep's Y
+        # coordinates so the feathered profile follows the cuticle outline.
+        curve=BRepAdaptor_Curve(spine.wrapped).BSpline()
+        center=p.nail_w/2
+        lo,hi=center-p.back_w/2,center+p.back_w/2
+        for i in range(1,curve.NbPoles()+1):
+            pole=curve.Pole(i)
+            y=back_y(min(hi,max(lo,pole.X())),p)-p.nail_l
+            curve.SetPole(i,gp_Pnt(pole.X(),y,pole.Z()))
+        spine=cq.Edge(BRepBuilderAPI_MakeEdge(curve).Edge())
+    origin=spine.startPoint()
     y_back=p.nail_l+5; y_front=tip_y(p)-trim_extra(p)-2
-    V=lambda y,z: cq.Vector(x0,y,z+dz)
+    V=lambda y,z: cq.Vector(origin.x,y+origin.y,z+origin.z)
     edges=[]
+    floor_start = V(y_back,z_bot)
     if floor:
-        edges.append(cq.Edge.makeLine(V(y_back,z_bot),V(*floor[0])))
+        edges.append(cq.Edge.makeLine(floor_start,V(*floor[0])))
         edges.append(cq.Edge.makeSpline([V(*q) for q in floor]))
         z_end=floor[-1][1]
         edges.append(cq.Edge.makeLine(V(*floor[-1]),V(y_front,z_end)))
     else:
         z_end=z_bot
-        edges.append(cq.Edge.makeLine(V(y_back,z_bot),V(y_front,z_bot)))
-    edges+=[cq.Edge.makeLine(V(y_front,z_end),V(y_front,z_top)),
-            cq.Edge.makeLine(V(y_front,z_top),V(y_back,z_top)),
-            cq.Edge.makeLine(V(y_back,z_top),V(y_back,z_bot))]
-    mk=BRepOffsetAPI_MakePipeShell(cq.Wire.assembleEdges([lift_edge(p)]).wrapped)
+        edges.append(cq.Edge.makeLine(floor_start,V(y_front,z_bot)))
+    edges.append(cq.Edge.makeLine(V(y_front,z_end),V(y_front,z_top)))
+    if rear_roof:
+        rear_z = rear_roof[0][1]
+        edges.append(cq.Edge.makeLine(V(y_front,z_top),V(*rear_roof[-1])))
+        edges.append(cq.Edge.makeSpline([V(*q) for q in reversed(rear_roof)]))
+        edges.append(cq.Edge.makeLine(V(*rear_roof[0]),V(y_back,rear_z)))
+    else:
+        rear_z = z_top
+        edges.append(cq.Edge.makeLine(V(y_front,z_top),V(y_back,z_top)))
+    edges.append(cq.Edge.makeLine(V(y_back,rear_z),V(y_back,z_bot)))
+    mk=BRepOffsetAPI_MakePipeShell(cq.Wire.assembleEdges([spine]).wrapped)
     mk.SetMode(gp_Ax2(gp_Pnt(0,0,0),gp_Dir(0,0,1),gp_Dir(1,0,0)))  # fixed frame
     mk.Add(cq.Wire.assembleEdges(edges).wrapped)
     mk.Build()
@@ -417,6 +465,22 @@ def lifted_slab(p, z_bot, z_top, floor=None):
     if not s.isValid() or s.Volume()<=0:
         raise RuntimeError('Lifted slab invalid')
     return s
+
+
+def tip_roof_clip(p, depth=0.0):
+    """Round the tip roof down to the original underside at the trimmed tip."""
+    length = p.tip_top_taper_l
+    if length < 0 or tip_y(p) + length >= p.nail_l - p.back_taper_l:
+        raise ValueError('tip_top_taper_l must leave room between the two roof tapers')
+    top = p.nail_h + ROOF_CUT_CLEARANCE
+    edge = p.nail_h - p.tip_h - 0.02
+    roof = [(p.nail_l - length + length * math.sin(theta),
+             edge + (top - edge) * math.cos(theta))
+            for theta in np.linspace(math.pi / 2, 0, 32)]
+    if depth:
+        roof = offset_curve(roof, -depth)
+    clip = lifted_slab(p, -4, top - depth, rear_roof=roof, follow_cuticle=False)
+    return clip.mirror('XZ').translate(cq.Vector(0, p.nail_l + tip_y(p), 0))
 
 
 # ---------------------------------------------------------------- CAD
@@ -533,6 +597,7 @@ def make_body_and_cavity_space(p, face):
             raise ValueError('top_fillet must be smaller than back_corner_r')
     yT=tip_y(p); E=trim_extra(p)
     curve=bottom_curve(p)
+    rear=cuticle_curve(p)
     zmax=max(lift_nodes(p)[1])
     tip_cut=lambda dy: cq.Solid.makeBox(p.nail_w+4,E+3,H+zmax+20,
                                        cq.Vector(-2,yT+dy-E-3,-10))
@@ -544,6 +609,10 @@ def make_body_and_cavity_space(p, face):
     shape=tall(face,p).intersect(slab)
     shape=round_top(shape,H,R,p)
     shape=shape.cut(tip_cut(0))
+    if rear:
+        shape=shape.intersect(lifted_slab(p,-4,H+ROOF_CUT_CLEARANCE,rear_roof=rear)).clean()
+    if p.tip_top_taper_l:
+        shape=shape.intersect(tip_roof_clip(p)).clean()
     if not shape.isValid() or len(shape.Solids())!=1:
         raise RuntimeError('Outer body invalid')
     body=shape
@@ -560,13 +629,18 @@ def make_body_and_cavity_space(p, face):
     keep=round_top(keep,H-t,R-ti,p,ti) if R>ti else keep
     keep=keep.cut(tip_cut(t))
     keep=keep.intersect(lifted_slab(p,t,H+zmax+5,offset_curve(curve,t)))
+    if rear:
+        keep=keep.intersect(lifted_slab(p,-4,H-t+ROOF_CUT_CLEARANCE,
+                                      rear_roof=offset_curve(rear,-t))).clean()
+    if p.tip_top_taper_l:
+        keep=keep.intersect(tip_roof_clip(p,t)).clean()
     if not keep.isValid() or len(keep.Solids())!=1:
         raise RuntimeError('Cavity space invalid')
 
     return shape, keep
 
 
-def back_electrodes(body, p, res_poly, *, flat=False):
+def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
     """Add the rear electrode blocks and return the blank with its 45-degree bores."""
     t=p.wall_th; H=p.nail_h; R=p.top_fillet
     # Two electrode blocks on the curved back wall, their tops
@@ -577,23 +651,44 @@ def back_electrodes(body, p, res_poly, *, flat=False):
     height=3*t+p.electrode_diameter
     if height>=H: raise ValueError('Electrode block too tall')
     cx=p.nail_w/2
-    centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
-    if not flat and p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
+    if centers is None:
+        centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
+    half_width=p.nail_w/2 if flat else p.back_w/2-p.back_corner_r
+    if any(abs(x-cx)+side/2>half_width for x in centers):
         raise ValueError('Electrode blocks run past the back corners')
     # Inner face reaches past the top round so the block sits on the wall
     # over its full height (the reservoir cut trims anything inside it).
     reach=max(R,0.0)+0.3
     if not 0<p.electrode_block_drop<height:
         raise ValueError('electrode_block_drop must be > 0 and below the block height')
+    mount_drop=0.45 if p.back_taper_l and not flat else 0.0
     blk=(cq.Solid.makeBox(p.nail_w, 2*side+reach, height-p.electrode_block_drop,
                           cq.Vector(0,p.nail_l-side-reach,H-height)) if flat else
-         lifted_slab(p,H-height,H-p.electrode_block_drop))
+         lifted_slab(p,H-height-mount_drop,H-p.electrode_block_drop-mount_drop))
     wall_y=lambda x, inset=0.0: p.nail_l-inset if flat else back_y(x,p,inset)
+    bottom_round=p.electrode_block_bottom_fillet
+    if not 0<=bottom_round<min(side,height-p.electrode_block_drop):
+        raise ValueError('Electrode block bottom fillet is too large')
     for x in centers:
         yw=wall_y(x)
         yi=min(wall_y(x-side/2),wall_y(x+side/2))-reach
         rect=box(x-side/2,yi,x+side/2,yw+side)
-        body=body.fuse(tall(rect,p).intersect(blk))
+        block=tall(rect,p).intersect(blk)
+        if bottom_round:
+            blend_edges=[]
+            for edge in block.Edges():
+                q=edge.positionAt(0.5)
+                lift_z=0 if flat else lift(q.x,p)
+                bottom=H-height-mount_drop+lift_z
+                top=H-p.electrode_block_drop-mount_drop+lift_z
+                if abs(q.y-yw-side)<1e-5 and abs(q.z-bottom)<1e-3:
+                    blend_edges.append(edge)
+                if mount_drop and abs(q.y-yi)<1e-5 and abs(q.z-top)<1e-3:
+                    blend_edges.append(edge)
+            if len(blend_edges)!=(2 if mount_drop else 1):
+                raise RuntimeError('Could not locate the electrode block blend edges')
+            block=block.fillet(bottom_round,blend_edges)
+        body=body.fuse(block)
 
     # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
     # through the reservoir's curved inner wall instead of running to the
@@ -608,15 +703,15 @@ def back_electrodes(body, p, res_poly, *, flat=False):
         if x-re<rx0 or x+re>rx1:
             raise ValueError('Electrode bore misses the reservoir')
         # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
-        yend=face_min-re/math.sqrt(2)-p.electrode_diameter/2
+        yend=face_min-re/math.sqrt(2)-re
         dy=yb0-yend
-        if H-dy-re/math.sqrt(2) < t:
+        if H-mount_drop-dy-re/math.sqrt(2) < t:
             raise ValueError('45-degree hole would penetrate the bottom wall')
         if H-(yb0-face_max)+re*math.sqrt(2) > H-t:
             raise ValueError('Electrode bore enters above the reservoir ceiling')
         direction=cq.Vector(0,-1,-1).normalized()
         extra=3*p.electrode_diameter
-        origin=cq.Vector(x,yb0,H+(0 if flat else lift(x,p)))-direction.multiply(extra)
+        origin=cq.Vector(x,yb0,H-mount_drop+(0 if flat else lift(x,p)))-direction.multiply(extra)
         bores.append(cq.Solid.makeCylinder(re,math.sqrt(2)*dy+extra,
                                             origin,direction))
     return body, bores

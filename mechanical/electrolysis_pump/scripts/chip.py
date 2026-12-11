@@ -1,5 +1,6 @@
 """Composable CAD generator for the electrolysis pump."""
 from dataclasses import replace
+from math import isfinite
 from pathlib import Path
 
 import cadquery as cq
@@ -52,11 +53,14 @@ def flat_envelope(p, depth):
 
 def build_chip(shape='index', channel_shape='serpentine', inverse=False,
                detachable=False, baffle=False, *, loop_n=None, overlap=0.65,
-               glue_gap=0.05, baffle_gap=0.65, with_volumes=False, **overrides):
+               glue_gap=0.05, baffle_gap=0.65, electrode_x_offsets=None,
+               electrode_block=None, with_volumes=False, **overrides):
     """Return (main, reservoir_shell) as CadQuery solids in assembled coordinates.
 
     The second item is None for a one-piece chip. Dimensions in overrides
     are keyword fields of spiral_chip.Params. Flat is a rectangular slab.
+    electrode_x_offsets gives the left and right bore offsets from center in mm.
+    electrode_block defaults to rear blocks on regular chips and bare bores on inverse chips.
     With with_volumes=True, append a dict of cavity volumes in mm³.
     """
     if shape not in ('index', 'thumb', 'flat'):
@@ -64,13 +68,25 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     if channel_shape not in ('serpentine', 'spiral'):
         raise ValueError("channel_shape must be 'serpentine' or 'spiral'")
     flat = shape == 'flat'
-    defaults = dict(nail_h=3.3, wall_th=0.4, tip_h=1.5, top_fillet=1.4)
+    defaults = dict(nail_h=3.3, wall_th=0.4, tip_h=1.5, top_fillet=1.4,
+                    back_edge_h=0, back_taper_l=5.0, tip_top_taper_l=5.0,
+                    electrode_block_bottom_fillet=0.35)
     if flat:
-        defaults.update(nail_curvature_height=0, top_fillet=0)
+        defaults.update(nail_curvature_height=0, top_fillet=0, back_taper_l=0,
+                        tip_top_taper_l=0)
     p = replace((thumb_params if shape == 'thumb' else index_params)(),
                 **(defaults | overrides))
     if not 0 < 2 * p.wall_th < p.nail_h or not 0 < p.tip_h <= p.nail_h:
         raise ValueError('Invalid wall, body, or tip thickness')
+    if electrode_x_offsets is None:
+        electrode_x_offsets = (-p.electrode_distance / 2, p.electrode_distance / 2)
+    left, right = electrode_x_offsets
+    if electrode_block is None:
+        electrode_block = not inverse
+    electrode_spacing = p.electrode_diameter + p.wall_th * (2 if electrode_block else 1)
+    if not (isfinite(left) and isfinite(right) and right - left > electrode_spacing):
+        raise ValueError('Electrode offsets must be ordered and leave space between the electrodes')
+    electrode_xs = [p.nail_w / 2 + offset for offset in (left, right)]
     tip = tip_y(p)
     if flat:
         outline = box(0, tip, p.nail_w, p.nail_l)
@@ -134,6 +150,8 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     ex, ey = points[-1]
     ceiling = p.nail_h - p.wall_th
     gallery = None
+    rear_taper = not flat and p.back_taper_l > 0
+    rear_bore_z = max(p.back_edge_h / 2, p.valve2_diameter / 2 + 0.15)
     if spiral and inverse:
         # The rear outlet crosses the spiral above it with a full wall
         # between the bores. Only the spiral endpoint joins the gallery.
@@ -148,7 +166,25 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
                                     cq.Vector(-1, tip - 1, -5)) if flat else
                     lifted_slab(p, -4, ceiling))
         channel = channel.cut(strip.cut(low_roof))
-        gallery = y_bore(ex, ey, tip - 1, arch(ex) + gallery_z, p.valve2_diameter)
+        if rear_taper:
+            bend_y = channel_outline.bounds[3] + r
+            edge_y = p.nail_l - 1.2
+            if bend_y >= edge_y:
+                raise ValueError('The spiral leaves no room for the rear outlet bend')
+            start = cq.Vector(ex, bend_y, arch(ex) + gallery_z)
+            end = cq.Vector(ex, edge_y, arch(ex) + rear_bore_z)
+            delta = end - start
+            direction = delta.normalized()
+            slope = cq.Solid.makeCylinder(r, delta.Length + 0.2,
+                                          start - direction.multiply(0.1), direction)
+            upper = y_bore(ex, ey, y_actual(bend_y) - 0.1, start.z, p.valve2_diameter)
+            rear = y_bore(ex, y_actual(edge_y) + 0.1, tip - 1, end.z, p.valve2_diameter)
+            gallery = upper.fuse(slope, rear)
+            inside_wall = tall(box(-1, tip, p.nail_w + 1, p.nail_l - 0.6), p)
+            if shared_volume(gallery.cut(outer), inside_wall) > 1e-6:
+                raise ValueError('The rear outlet gallery breaks through the tapered roof')
+        else:
+            gallery = y_bore(ex, ey, tip - 1, arch(ex) + gallery_z, p.valve2_diameter)
         riser = vertical_bore(ex, y_actual(ey), arch(ex) + floor(y_actual(ey)) + 0.05,
                               arch(ex) + gallery_z, p.valve2_diameter)
         outlet = gallery.fuse(riser)
@@ -158,6 +194,10 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     else:
         end_floor = floor(y_actual(tip))
         z = arch(ex) + (end_floor + ceiling) / 2
+        if inverse and rear_taper:
+            z = arch(ex) + rear_bore_z
+        elif not inverse and not flat and p.tip_top_taper_l:
+            z = arch(ex) + p.nail_h - p.tip_h + p.valve2_diameter / 2 + 0.15
         outlet = y_bore(ex, ey, tip - 1, z, p.valve2_diameter)
 
     valve_z = arch(sx) + (floor(y_actual(boundary)) + p.nail_h - p.wall_th) / 2
@@ -172,15 +212,23 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     if gallery is not None and shared_volume(gallery, channel) > 1e-6:
         raise ValueError('The rear outlet gallery intersects an upstream spiral pass')
 
-    electrode_xs = [p.nail_w / 2 + side * p.electrode_distance / 2 for side in (-1, 1)]
-    if inverse:
+    if electrode_block and not inverse:
+        outer, electrodes = back_electrodes(outer, p, reservoir_outline, flat=flat,
+                                            centers=electrode_xs)
+    else:
         electrode_y = y_actual(p.nail_l - 1.8)
+        if electrode_block:
+            pads = [vertical_bore(x, electrode_y, arch(x) + p.nail_h - 0.75,
+                                  arch(x) + p.nail_h + 0.45,
+                                  p.electrode_diameter + 2 * p.wall_th)
+                    for x in electrode_xs]
+            if any(shared_volume(pad, outer) <= 1e-6 for pad in pads):
+                raise ValueError('An electrode pad does not meet the chip roof')
+            outer = outer.fuse(*pads)
         electrodes = [vertical_bore(
             x, electrode_y, arch(x) + (floor(electrode_y) + p.nail_h - p.wall_th) / 2,
             arch(x) + p.nail_h + 1, p.electrode_diameter,
         ) for x in electrode_xs]
-    else:
-        outer, electrodes = back_electrodes(outer, p, reservoir_outline, flat=flat)
     for bore, cavity in [(outlet, channel), *((e, reservoir) for e in electrodes)]:
         if shared_volume(bore, cavity) <= 1e-6 or not bore.cut(outer).Solids():
             raise ValueError('A port does not connect its cavity to the exterior')
@@ -192,45 +240,65 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
         if shared_volume(refill, channel) <= 1e-6 or not refill.cut(outer).Solids():
             raise ValueError('The refill bore does not connect to the spiral')
         ports.append(refill)
-    if baffle:
-        # Two longitudinal ribs on the valve side, with three gaps for flow.
-        electrode_x = min(electrode_xs, key=lambda x: abs(x - sx))
-        x = (sx + electrode_x) / 2
-        half = p.wall_th / 2
-        if abs(x - sx) <= half + p.valve1_diameter / 2:
-            raise ValueError('The baffle intersects the valve')
-        if abs(x - electrode_x) <= half + p.electrode_diameter / 2:
-            raise ValueError('The baffle intersects the electrode bore')
+    def reservoir_end_at(x):
         rib_edges = [
             reservoir_outline.intersection(box(edge - 0.001, boundary, edge + 0.001, p.nail_l))
             for edge in (x - half, x + half)
         ]
         if any(edge.is_empty for edge in rib_edges):
-            raise ValueError('The baffle does not fit inside the reservoir')
-        stop = min(edge.bounds[3] for edge in rib_edges)
+            raise ValueError('The rib does not fit inside the reservoir')
+        return min(edge.bounds[3] for edge in rib_edges)
+
+    half = p.wall_th / 2
+    electrode_midpoint = sum(electrode_xs) / 2
+    masks = []
+    if baffle:
+        # Two longitudinal ribs on the valve side, with three gaps for flow.
+        electrode_x = min(electrode_xs, key=lambda x: abs(x - sx))
+        x = (sx + electrode_x) / 2
+        if abs(x - sx) <= half + p.valve1_diameter / 2:
+            raise ValueError('The baffle intersects the valve')
+        if abs(x - electrode_x) <= half + p.electrode_diameter / 2:
+            raise ValueError('The baffle intersects the electrode bore')
+        stop = reservoir_end_at(x)
         length = (stop - boundary - 3 * baffle_gap) / 2
         if min(length, baffle_gap) <= 0:
             raise ValueError('The reservoir is too small for the baffle')
-        masks = [region(x - half, y, x + half, y + length)
-                 for y in (boundary + baffle_gap, stop - baffle_gap - length)]
+        masks.extend(region(x - half, y, x + half, y + length)
+                     for y in (boundary + baffle_gap, stop - baffle_gap - length))
+
+    if not detachable:
+        dash = 0.65
+        gap = 1.30
+        end = reservoir_end_at(electrode_midpoint) - dash
+        if inverse:
+            end = min(end, p.nail_l - 1.8)
+        first = end - 2 * dash - gap
+        if first <= boundary:
+            raise ValueError('The reservoir is too short for the electrode separator')
+        masks.extend(region(electrode_midpoint - half, y, electrode_midpoint + half, y + dash)
+                     for y in (first, end - dash))
+
+    if masks:
         ribs = [reservoir.intersect(mask) for mask in masks]
         if any(len(rib.Solids()) != 1 or not rib.isValid() for rib in ribs):
-            raise ValueError('The baffle does not fit inside the reservoir')
+            raise ValueError('A reservoir rib does not fit inside the reservoir')
         if any(shared_volume(rib, port) > 1e-6 for rib in ribs for port in [valve, *electrodes]):
-            raise ValueError('The baffle intersects a reservoir port')
+            raise ValueError('A reservoir rib intersects a port')
         # Leave the ribs in place when cutting the reservoir. They share the
         # exact cavity surfaces where they meet the floor and roof.
         reservoir = reservoir.cut(*masks).clean()
         if len(reservoir.Solids()) != 1 or not reservoir.isValid():
-            raise ValueError('The baffle blocks the reservoir')
+            raise ValueError('The ribs block the reservoir')
 
     main = outer.cut(channel, reservoir, *ports).clean()
     shell = None
     if detachable:
-        shell_end = p.nail_l + (1 if inverse else 2 * p.wall_th + p.electrode_diameter + 1)
+        shell_end = p.nail_l + (2 * p.wall_th + p.electrode_diameter + 1
+                                if electrode_block and not inverse else 1)
 
         def shell_region(inset):
-            return region(p.nail_w / 2 + inset, boundary + 1.2 + inset,
+            return region(electrode_midpoint + inset, boundary + 1.2 + inset,
                           p.nail_w + 1, shell_end)
 
         main, shell = lap_joint(main, shell_region, envelope, overlap, glue_gap, p.wall_th)
@@ -275,6 +343,10 @@ def main(argv=None):
     parser.add_argument('--inverse', action='store_true', help='Put the reservoir at the tip')
     parser.add_argument('--detachable', action='store_true', help='Export a separate reservoir shell')
     parser.add_argument('--baffle', action='store_true', help='Add reservoir baffles')
+    parser.add_argument('--electrode-block', action=argparse.BooleanOptionalAction,
+                        help='Enable or disable the electrode mounts')
+    parser.add_argument('--electrode-x-offsets', nargs=2, type=float, metavar=('LEFT', 'RIGHT'),
+                        help='Electrode bore offsets in mm from the chip centerline')
     parser.add_argument('--param', action='append', default=[], metavar='NAME=VALUE',
                         help='Override a numeric or boolean parameter (repeatable)')
     parser.add_argument('--output', type=Path, metavar='FILE.step',
@@ -286,6 +358,7 @@ def main(argv=None):
         name, sep, value = item.partition('=')
         if not sep or not name.isidentifier() or name in {
             'shape', 'channel_shape', 'inverse', 'detachable', 'baffle', 'with_volumes',
+            'electrode_x_offsets', 'electrode_block',
         }:
             parser.error(f'invalid parameter override {item!r}')
         try:
@@ -309,7 +382,9 @@ def main(argv=None):
     try:
         export_chip(output, shape=args.shape, channel_shape=args.channel_shape,
                     inverse=args.inverse, detachable=args.detachable,
-                    baffle=args.baffle, **overrides)
+                    baffle=args.baffle, electrode_x_offsets=args.electrode_x_offsets,
+                    electrode_block=args.electrode_block,
+                    **overrides)
     except (TypeError, ValueError, RuntimeError, OSError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')
 
