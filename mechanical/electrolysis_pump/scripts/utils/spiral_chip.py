@@ -566,16 +566,9 @@ def make_body_and_cavity_space(p, face):
     return shape, keep
 
 
-def make_chip(p):
-    """Build the curved chip and return (solid, spiral path, outline)."""
-    face,outline=make_outline(p)
-    path,ry=make_spiral_path(p,outline)
-    w=p.channel_w; t=p.wall_th; H=p.nail_h; R=p.top_fillet
-    y0=bottom_curve(p)[0][0]
-    zmax=max(lift_nodes(p)[1])
-    shape,keep=make_body_and_cavity_space(p,face)
-    body=shape
-
+def back_electrodes(body, p, res_poly, *, flat=False):
+    """Add the rear electrode blocks and return the blank with its 45-degree bores."""
+    t=p.wall_th; H=p.nail_h; R=p.top_fillet
     # Two electrode blocks on the curved back wall, their tops
     # electrode_block_drop below the nail top. Exactly flush tops leave
     # hairline faces where the top round blends into the top, which break the
@@ -585,19 +578,60 @@ def make_chip(p):
     if height>=H: raise ValueError('Electrode block too tall')
     cx=p.nail_w/2
     centers=[cx-p.electrode_distance/2,cx+p.electrode_distance/2]
-    if p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
+    if not flat and p.electrode_distance/2+side/2>p.back_w/2-p.back_corner_r:
         raise ValueError('Electrode blocks run past the back corners')
     # Inner face reaches past the top round so the block sits on the wall
     # over its full height (the reservoir cut trims anything inside it).
     reach=max(R,0.0)+0.3
     if not 0<p.electrode_block_drop<height:
         raise ValueError('electrode_block_drop must be > 0 and below the block height')
-    blk=lifted_slab(p,H-height,H-p.electrode_block_drop)
+    blk=(cq.Solid.makeBox(p.nail_w, 2*side+reach, height-p.electrode_block_drop,
+                          cq.Vector(0,p.nail_l-side-reach,H-height)) if flat else
+         lifted_slab(p,H-height,H-p.electrode_block_drop))
+    wall_y=lambda x, inset=0.0: p.nail_l-inset if flat else back_y(x,p,inset)
     for x in centers:
-        yw=back_y(x,p)
-        yi=min(back_y(x-side/2,p),back_y(x+side/2,p))-reach
+        yw=wall_y(x)
+        yi=min(wall_y(x-side/2),wall_y(x+side/2))-reach
         rect=box(x-side/2,yi,x+side/2,yw+side)
         body=body.fuse(tall(rect,p).intersect(blk))
+
+    # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
+    # through the reservoir's curved inner wall instead of running to the
+    # reservoir center, so it never reaches the bottom wall.
+    bores=[]
+    re=p.electrode_diameter/2
+    for x in centers:
+        yb0=wall_y(x)+side/2
+        faces=[wall_y(x+dx,t) for dx in (-re,0,re)]
+        face_min,face_max=min(faces),max(faces)
+        rx0,rx1=x_limits(res_poly,face_min-0.3)
+        if x-re<rx0 or x+re>rx1:
+            raise ValueError('Electrode bore misses the reservoir')
+        # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
+        yend=face_min-re/math.sqrt(2)-p.electrode_diameter/2
+        dy=yb0-yend
+        if H-dy-re/math.sqrt(2) < t:
+            raise ValueError('45-degree hole would penetrate the bottom wall')
+        if H-(yb0-face_max)+re*math.sqrt(2) > H-t:
+            raise ValueError('Electrode bore enters above the reservoir ceiling')
+        direction=cq.Vector(0,-1,-1).normalized()
+        extra=3*p.electrode_diameter
+        origin=cq.Vector(x,yb0,H+(0 if flat else lift(x,p)))-direction.multiply(extra)
+        bores.append(cq.Solid.makeCylinder(re,math.sqrt(2)*dy+extra,
+                                            origin,direction))
+    return body, bores
+
+
+def make_chip(p):
+    """Build the curved chip and return (solid, spiral path, outline)."""
+    face,outline=make_outline(p)
+    path,ry=make_spiral_path(p,outline)
+    w=p.channel_w; t=p.wall_th; H=p.nail_h
+    y0=bottom_curve(p)[0][0]
+    zmax=max(lift_nodes(p)[1])
+    shape,keep=make_body_and_cavity_space(p,face)
+    res_poly=spiral_frame(p,outline)[-1]
+    body,electrodes=back_electrodes(shape,p,res_poly)
 
     # Channels: one prism from the offset centerline polygon, clipped to the
     # cavity space (roof, floor following the taper, top round).
@@ -617,7 +651,6 @@ def make_chip(p):
     body=body.cut(channel)
 
     # Reservoir: the cavity space behind y=ry (follows the curved electrode wall).
-    res_poly=spiral_frame(p,outline)[-1]
     res=keep.intersect(cq.Solid.makeBox(p.nail_w+4,p.nail_l+5-ry,H+zmax+20,
                                         cq.Vector(-2,ry,-10)))
     body=body.cut(res)
@@ -642,29 +675,7 @@ def make_chip(p):
     body=body.cut(cq.Solid.makeCylinder(vr2,max(ls)-min(ls)+t+0.2,
         cq.Vector(ex,ey,min(ls)-0.1),cq.Vector(0,0,1)))
 
-    # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
-    # through the reservoir's curved inner wall instead of running to the
-    # reservoir center, so it never reaches the bottom wall.
-    re=p.electrode_diameter/2
-    for x in centers:
-        yb0=back_y(x,p)+side/2
-        faces=[back_y(x+dx,p,t) for dx in (-re,0,re)]
-        face_min,face_max=min(faces),max(faces)
-        rx0,rx1=x_limits(res_poly,face_min-0.3)
-        if x-re<rx0 or x+re>rx1:
-            raise ValueError('Electrode bore misses the reservoir')
-        # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
-        yend=face_min-re/math.sqrt(2)-p.electrode_diameter/2
-        dy=yb0-yend
-        if H-dy-re/math.sqrt(2) < t:
-            raise ValueError('45-degree hole would penetrate the bottom wall')
-        if H-(yb0-face_max)+re*math.sqrt(2) > H-t:
-            raise ValueError('Electrode bore enters above the reservoir ceiling')
-        direction=cq.Vector(0,-1,-1).normalized()
-        extra=3*p.electrode_diameter
-        origin=cq.Vector(x,yb0,H+lift(x,p))-direction.multiply(extra)
-        body=body.cut(cq.Solid.makeCylinder(re,math.sqrt(2)*dy+extra,
-                                            origin,direction))
+    body=body.cut(*electrodes)
     body=body.clean()
     if not body.isValid() or len(body.Solids())!=1:
         raise RuntimeError('CAD solid invalid')

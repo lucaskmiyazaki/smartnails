@@ -16,11 +16,16 @@ python chip.py --help
 By default, STEP files go to the component’s `output/` directory. A detachable
 reservoir is exported alongside the main file with `_reservoir` appended to
 its name. Repeat `--param NAME=VALUE` to override multiple dimensions.
+The CLI and library example print each STEP path and the storage channel,
+electrolysis chamber, and combined volumes in µL. The measurements exclude
+the connecting valve and access bores. Baffles reduce the reported chamber volume.
 
 For Python code, import `build_chip` from [chip.py](scripts/chip.py). It returns
 `(main, reservoir_shell)` as CadQuery solids in assembled coordinates. The shell
-is `None` for a one-piece build. Run the [library example](scripts/utils/example.py)
-with `python -m utils.example` to build and export an index and a detachable thumb.
+is `None` for a one-piece build. The [library example](scripts/example.py)
+uses `export_chip()` to build, export, and print a summary in one call. Run
+`python example.py` to export a baffled thumb spiral.
+Set `detachable=True` in the thumb example to also export its reservoir shell.
 
 | Option | Default | Effect |
 |---|---|---|
@@ -31,7 +36,13 @@ with `python -m utils.example` to build and export an index and a detachable thu
 | `baffle` | `False` | Set to `True` for two ribs inside the reservoir. |
 | `loop_n` | `None` | Fit as many serpentine loops as the available length allows, or give an explicit loop count. |
 
-With `inverse=False`, the reservoir is at the cuticle end. The serpentine outlet faces through the tip wall. The regular spiral has a center underside outlet and a top refill hole. The inverse spiral routes its outlet above the storage passes. All variants use top-entry electrode holes.
+With `inverse=False`, the reservoir is at the cuticle end. Two blocks on the
+rear wall hold the 45° electrode bores. The serpentine outlet faces through
+the tip wall. The regular spiral has a center underside outlet and a top
+refill hole near the tip, with a separate channel feeding the outer spiral.
+Inverse variants use top-entry electrodes at the tip. The inverse spiral
+routes its outlet above the storage passes. When enabled, the two baffle
+segments sit between the reservoir valve and its nearest electrode.
 
 ## Default dimensions
 
@@ -50,8 +61,9 @@ All dimensions are in mm. Pass overrides as keyword arguments, for example `buil
 | Channel width | `channel_w` | 1.4 |
 | Nominal reservoir depth | `reservoir_w` | 6.0 along the chip length |
 | Reservoir valve and outlet diameters | `valve1_diameter`, `valve2_diameter` | 0.65 and 0.80 |
-| Top refill hole diameter | `hole_diameter` | 0.70 on the regular spiral |
+| Top refill hole diameter | `hole_diameter` | 0.70 near the tip on the regular spiral |
 | Electrode hole diameter and spacing | `electrode_diameter`, `electrode_distance` | 0.85 and 5.9 center to center |
+| Rear electrode block top offset | `electrode_block_drop` | 0.05 below the top surface on regular builds |
 | Detachable joint overlap and glue gap | `overlap`, `glue_gap` | 0.65 and 0.05 |
 | Reservoir baffle gap | `baffle_gap` | 0.65 |
 
