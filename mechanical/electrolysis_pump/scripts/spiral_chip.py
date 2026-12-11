@@ -520,12 +520,9 @@ def valve1_z(p, shape, sx, y0, y1):
     return z_lo
 
 
-def make_chip(p):
-    """Build the curved chip directly: lifted slabs intersected with vertical
-    prisms, then every cavity cut once. Returns (solid, spiral path, outline)."""
-    face,outline=make_outline(p)
-    path,ry=make_spiral_path(p,outline)
-    w=p.channel_w; t=p.wall_th; H=p.nail_h; R=p.top_fillet
+def make_body_and_cavity_space(p, face):
+    """Build the trimmed outer shell envelope and its inset cavity space."""
+    t=p.wall_th; H=p.nail_h; R=p.top_fillet
     if H<=2*t or p.nail_curvature_width<p.nail_w:
         raise ValueError('Invalid thickness or curvature width')
     if R>0:
@@ -535,7 +532,7 @@ def make_chip(p):
         if p.back_corner_r>0 and R>p.back_corner_r-0.05:
             raise ValueError('top_fillet must be smaller than back_corner_r')
     yT=tip_y(p); E=trim_extra(p)
-    curve=bottom_curve(p); y0=curve[0][0]
+    curve=bottom_curve(p)
     zmax=max(lift_nodes(p)[1])
     tip_cut=lambda dy: cq.Solid.makeBox(p.nail_w+4,E+3,H+zmax+20,
                                        cq.Vector(-2,yT+dy-E-3,-10))
@@ -565,6 +562,19 @@ def make_chip(p):
     keep=keep.intersect(lifted_slab(p,t,H+zmax+5,offset_curve(curve,t)))
     if not keep.isValid() or len(keep.Solids())!=1:
         raise RuntimeError('Cavity space invalid')
+
+    return shape, keep
+
+
+def make_chip(p):
+    """Build the curved chip and return (solid, spiral path, outline)."""
+    face,outline=make_outline(p)
+    path,ry=make_spiral_path(p,outline)
+    w=p.channel_w; t=p.wall_th; H=p.nail_h; R=p.top_fillet
+    y0=bottom_curve(p)[0][0]
+    zmax=max(lift_nodes(p)[1])
+    shape,keep=make_body_and_cavity_space(p,face)
+    body=shape
 
     # Two electrode blocks on the curved back wall, their tops
     # electrode_block_drop below the nail top. Exactly flush tops leave

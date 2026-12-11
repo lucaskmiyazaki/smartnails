@@ -6,6 +6,21 @@ Resin-printed microfluidic pump that sits on the nail. Two Ni200 electrodes spli
 
 Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `shapely`). It writes `output/microfluidic_spiral_v2_VERIFICADO.step`.
 
+## Tip-reservoir serpentine variants
+
+Run `python scripts/serpentine_tip.py` from this directory to generate the
+index and thumb main bodies (`output/serpentine_tip_index.step` and
+`output/serpentine_tip_thumb.step`) and their matching `_right_reservoir.step`
+shells. Each uses the outline, arch, and tip taper of its corresponding
+spiral model.
+
+The outlet points rearward through the cuticle wall. The eight-pass
+serpentine terminates at the left side of the tip reservoir, where the valve
+connects the two cavities. The channel is accessed through the rear outlet.
+The right half of the tip reservoir slides off toward the nail tip. Its
+L-shaped lap joint uses a 0.65 mm overlap and 0.05 mm glue gap. Each
+reservoir half carries one top electrode hole.
+
 ## Dimensions (`Params` in `scripts/spiral_chip.py`, mm)
 
 | Feature | Value |
