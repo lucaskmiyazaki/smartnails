@@ -39,8 +39,6 @@ Generate the model with `python scripts/spiral_chip.py` (needs `cadquery` and `s
 
 Wear nitrile gloves. Uncured resin and isopropanol (IPA) are irritants.
 
-> The following AI-enhanced assembly photographs show the earlier serpentine chip, not the spiral geometry. They are illustrative references only.
-
 1. **Print** with the settings above.
 
    <img src="images/01_empty_chip.png" alt="Empty printed serpentine chip" width="700">
@@ -48,19 +46,39 @@ Wear nitrile gloves. Uncured resin and isopropanol (IPA) are irritants.
 2. **Wash.** IPA bath on the magnetic stirrer for **5 min**.
 3. **Flush the channels.** Using a syringe with a **23 G needle**, push IPA through every opening (refill hole, exit hole, both electrode holes) until it comes out clean.
 4. **Dry and check.** Blow air through, or suck the liquid out, until no liquid is left. Each opening should pass air freely; a blocked channel won't clear later.
-5. **Fill the reservoir with Na₂SO₄ solution** through an electrode hole. Leave a **small air pocket next to valve 1**, the reservoir outlet on the refill-hole side.
+5. **Prepare the reservoir medium.** The goal is to retain the Na₂SO₄ electrolyte around the electrodes, reduce electrode dewetting, and allow generated gas to escape toward valve 1.
+
+   | Material | Method / concept | Test status |
+   |---|---|---|
+   | Agar | A gel prepared with Na₂SO₄ solution. | Tested; did not work very well. |
+   | Cotton | A porous, absorbent wick saturated with Na₂SO₄ solution. | Shown in the photographed assembly; performance not specified. |
+   | PVA (polyvinyl alcohol) | A porous PVA cryogel intended to retain electrolyte while allowing gas passage. | Not tested yet. |
+
+   For the cotton version, use tweezers to place the cotton in the accessible reservoir before closing the lid. Do not obstruct valve 1 or the electrode holes. If using the enclosed spiral design, verify that the selected medium can be introduced through the available openings before assembly.
+
+   <img src="images/02_cotton_and_tweezers.png" alt="Cotton held by tweezers before placement in the reservoir" width="700">
+
+   *Cotton preparation for the electrolysis reservoir.*
+
+6. **Fill the reservoir with Na₂SO₄ solution.** For the cotton version, use a syringe to wet the cotton and fill the reservoir through the accessible opening (an electrode hole in the enclosed spiral design). Leave a **small air pocket next to valve 1**, the reservoir outlet on the refill-hole side.
    - Concentration: saturated is roughly 28 g anhydrous Na₂SO₄ per 100 mL water at 25 °C (≈2 M). Solubility drops steeply below about 20–25 °C, so a saturated solution can crystallize when it cools and block the 0.65 mm valve. About 14 g per 100 mL (≈1 M) conducts well and is safer. These are approximate; check against your salt's datasheet.
    - Decahydrate (Glauber's salt) needs **2.27×** the mass of anhydrous salt.
 
-   <img src="images/02_cotton_and_tweezers.png" alt="Cotton and tweezers beside the earlier chip" width="700">
+   <img src="images/03_syringe.png" alt="Syringe needle positioned at the electrolysis reservoir" width="700">
 
-   <img src="images/03_syringe.png" alt="Needle positioned near the reservoir" width="700">
+   *Introducing the electrolyte into the reservoir.*
 
-6. **Electrodes.** Insert **Ni200 wire** into both electrode holes: **20 AWG (0.81 mm)** for the 0.85 mm holes. Use 21 AWG (0.72 mm) if the printed holes come out tight. Seal both holes with super glue.
 7. **Load the liquid.** Inject it through the **refill hole** until it almost reaches the **exit hole**. Seal the refill hole with super glue.
 
    <img src="images/04_filled_chip.png" alt="Chip with red liquid in the storage channel" width="700">
 
-8. **Wire it up.** The **electrode next to valve 1** (same side as the refill hole) is the **cathode**, which makes H₂. Connect it to the **negative** side, `P-` on the [ESP32 board](../../electronics/esp32_lipo/README.md). The other electrode (anode, O₂) goes to `P+`.
+   *Storage channel filled with red liquid for visualization.*
 
-   <img src="images/05_electrodes.png" alt="Filled chip with two installed electrodes" width="700">
+8. **Electrodes.** Insert **Ni200 wire** into both electrode holes: **20 AWG (0.81 mm)** for the 0.85 mm holes. Use 21 AWG (0.72 mm) if the printed holes come out tight. Seal both holes with super glue.
+
+   <img src="images/05_electrodes.png" alt="Loaded chip with two installed nickel electrodes" width="700">
+
+   *Loaded chip with both electrodes installed.*
+
+9. **Wire it up.** The **electrode next to valve 1** (same side as the refill hole) is the **cathode**, which makes H₂. Connect it to the **negative** side, `P-` on the [ESP32 board](../../electronics/esp32_lipo/README.md). The other electrode (anode, O₂) goes to `P+`.
+
