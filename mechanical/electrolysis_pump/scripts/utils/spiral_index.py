@@ -1,6 +1,6 @@
 """Spiral chip for the index finger. Geometry code is in spiral_chip.py;
 only the parameters that differ from the Params defaults are set here."""
-from spiral_chip import Params, build
+from .spiral_chip import Params, build
 
 
 def params():

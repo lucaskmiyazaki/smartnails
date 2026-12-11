@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 import cadquery as cq
 
-from spiral_chip import (
+from .chip_geometry import lap_joint
+from .spiral_chip import (
     check_real_step,
     inset_face,
     lifted_slab,
@@ -20,8 +21,8 @@ from spiral_chip import (
     spiral_frame,
     tall,
 )
-from spiral_index import params as index_params
-from spiral_thumb import params as thumb_params
+from .spiral_index import params as index_params
+from .spiral_thumb import params as thumb_params
 
 
 DETACHABLE_DIMENSIONS = {"wall_th": 0.4, "nail_h": 3.4}
@@ -30,9 +31,6 @@ DETACHABLE_DIMENSIONS = {"wall_th": 0.4, "nail_h": 3.4}
 def make_detachable_chip(p, overlap=0.65, glue_gap=0.05):
     """Return (main body, left shell, path, outline), in assembled positions."""
     p = replace(p, **DETACHABLE_DIMENSIONS)
-    if not 0 < glue_gap < min(overlap, p.wall_th / 2):
-        raise ValueError("Glue gap must be smaller than the overlap and half the wall")
-
     chip, path, outline = make_chip(p)
     face, _ = make_outline(p)
     reservoir_y = spiral_frame(p, outline)[1]
@@ -57,23 +55,14 @@ def make_detachable_chip(p, overlap=0.65, glue_gap=0.05):
         )
         return round_top(envelope, p.nail_h - depth, p.top_fillet - depth, p, depth)
 
-    socket = midwall_envelope((p.wall_th - glue_gap) / 2)
-    tongue = midwall_envelope((p.wall_th + glue_gap) / 2)
-
     # The outer layer stays with the shell up to the visible seam. The inner
     # layer stays with the main body and projects under the shell on both legs.
-    shell = chip.intersect(shell_region(0)).cut(
-        socket.cut(shell_region(overlap + glue_gap))
-    ).clean()
-    outer_relief = shell_region(-glue_gap).cut(tongue)
-    main = chip.cut(shell_region(overlap), outer_relief).clean()
+    main, shell = lap_joint(chip, shell_region, midwall_envelope,
+                            overlap, glue_gap, p.wall_th)
 
     for label, piece in (("main body", main), ("left shell", shell)):
         if len(piece.Solids()) != 1 or not piece.isValid() or piece.Volume() <= 0:
             raise RuntimeError(f"Invalid {label}")
-    if main.intersect(shell).Volume() > 1e-6:
-        raise RuntimeError("The reservoir joint has interference")
-
     return main, shell, path, outline
 
 
@@ -102,6 +91,6 @@ def build(p, name, output_dir):
 
 
 if __name__ == "__main__":
-    output_dir = Path(__file__).resolve().parent.parent / "output"
+    output_dir = Path(__file__).resolve().parents[2] / "output"
     build(index_params(), "spiral_index_detachable", output_dir)
     build(thumb_params(), "spiral_thumb_detachable", output_dir)

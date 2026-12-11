@@ -1,6 +1,6 @@
 """Spiral chip for the thumb. Geometry code is in spiral_chip.py;
 only the parameters that differ from the Params defaults are set here."""
-from spiral_chip import Params, build
+from .spiral_chip import Params, build
 
 BASE=Params()
 WIDTH=BASE.nail_w+2.0                # widest width, 2 mm wider than the default

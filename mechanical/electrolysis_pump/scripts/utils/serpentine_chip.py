@@ -548,7 +548,7 @@ if not chip.isValid() or len(chip.Solids()) != 1:
     )
 
 # Always write to mechanical/output
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / 'output'
+OUTPUT_DIR = Path(__file__).resolve().parents[2] / 'output'
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 output = OUTPUT_DIR
 

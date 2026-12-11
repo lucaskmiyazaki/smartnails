@@ -5,7 +5,7 @@
 ```
 mechanical/                One folder per component
   electrolysis_pump/       Spiral-chip pump (README: dimensions, print settings, SOP)
-    scripts/               CadQuery scripts that generate the 3D models
+    scripts/               Unified CadQuery generator (chip.py) and supporting utils/
     output/                Generated models (STL/STEP), git-ignored
   cr1220_battery_holder/   Bayonet holder for a CR1220 coin cell (coin-cell version)
     scripts/
@@ -22,9 +22,9 @@ firmware/                  Microcontroller code
 Requires [CadQuery](https://cadquery.readthedocs.io/):
 
 ```
-pip install cadquery
-python mechanical/electrolysis_pump/scripts/spiral_chip.py
-python mechanical/electrolysis_pump/scripts/serpentine_chip.py
+pip install cadquery shapely
+python -m mechanical.electrolysis_pump.scripts.utils.spiral_chip
+python -m mechanical.electrolysis_pump.scripts.utils.serpentine_chip
 python mechanical/cr1220_battery_holder/scripts/cr1220_bayonet_reinforced.py
 ```
 

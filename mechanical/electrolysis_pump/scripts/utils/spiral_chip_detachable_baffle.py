@@ -5,11 +5,11 @@ from pathlib import Path
 import cadquery as cq
 from shapely.geometry import box
 
-from spiral_chip import (
+from .spiral_chip import (
     check_real_step, inset_face, lifted_slab, make_outline, round_top,
     spiral_frame, tall,
 )
-from spiral_chip_detachable import (
+from .spiral_chip_detachable import (
     DETACHABLE_DIMENSIONS, index_params, make_detachable_chip, thumb_params,
 )
 
@@ -74,7 +74,7 @@ def export_baffled(main, shell, p, path, outline, name, output_dir):
 
 
 if __name__ == "__main__":
-    output_dir = Path(__file__).resolve().parent.parent / "output"
+    output_dir = Path(__file__).resolve().parents[2] / "output"
     for name, params in (("index", index_params), ("thumb", thumb_params)):
         p = replace(params(), **DETACHABLE_DIMENSIONS)
         main, shell, path, outline = make_detachable_chip(p)

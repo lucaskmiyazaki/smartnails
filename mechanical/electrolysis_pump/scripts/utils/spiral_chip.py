@@ -696,7 +696,7 @@ def check_real_step(filepath,p,path,outline):
 def build(p, name):
     """Build, export and verify the curved chip as output/<name>.step."""
     curved,path,outline=make_chip(p)
-    OUTPUT_DIR = Path(__file__).resolve().parent.parent / 'output'
+    OUTPUT_DIR = Path(__file__).resolve().parents[2] / 'output'
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     output = OUTPUT_DIR / f'{name}.step'
     cq.exporters.export(curved,str(output))
@@ -717,7 +717,7 @@ def build(p, name):
 
 if __name__=='__main__':
     # Per-finger parameters live in spiral_index.py and spiral_thumb.py.
-    from spiral_index import params as index_params
-    from spiral_thumb import params as thumb_params
+    from .spiral_index import params as index_params
+    from .spiral_thumb import params as thumb_params
     build(index_params(),'spiral_index')
     build(thumb_params(),'spiral_thumb')

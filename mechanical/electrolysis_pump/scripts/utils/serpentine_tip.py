@@ -5,13 +5,13 @@ from tempfile import TemporaryDirectory
 import cadquery as cq
 from shapely.geometry import LineString, box
 
-from spiral_chip import (
-    bottom_curve, floor_z, inset_face, lift, lifted_slab,
-    make_body_and_cavity_space, make_outline, offset_curve, round_top,
-    tall, tip_y, valve1_z, x_limits,
+from .chip_geometry import lap_joint, shared_volume, tapered_envelope, vertical_bore
+from .spiral_chip import (
+    floor_z, lift, make_body_and_cavity_space, make_outline, tall, tip_y,
+    valve1_z, x_limits,
 )
-from spiral_index import params as index_params
-from spiral_thumb import params as thumb_params
+from .spiral_index import params as index_params
+from .spiral_thumb import params as thumb_params
 
 
 def layout(p, outline):
@@ -35,14 +35,6 @@ def layout(p, outline):
     left = max(x_limits(safe, rows[-1])[0], x_limits(safe, valve_y)[0])
     path.append((left, rows[-1]))
     return LineString(path), reservoir_end
-
-
-def vertical_bore(x, y, z0, z1, diameter):
-    return cq.Solid.makeCylinder(diameter / 2, z1 - z0, cq.Vector(x, y, z0))
-
-
-def shared_volume(a, b):
-    return sum(solid.Volume() for solid in a.intersect(b).Solids())
 
 
 def make_chip(p):
@@ -92,35 +84,11 @@ def make_chip(p):
 
 
 def split_reservoir(p, chip, face, reservoir_end):
-    """Apply the detachable spiral's stepped lap joint at the +X tip corner."""
-    overlap = 0.65
-    glue_gap = 0.05
-    seam_x = p.nail_w / 2
-    seam_y = reservoir_end - 1.2
-    tip = tip_y(p)
-
     def shell_region(inset):
-        return tall(box(seam_x + inset, tip - 1, p.nail_w + 2, seam_y - inset), p)
+        return tall(box(p.nail_w / 2 + inset, tip_y(p) - 1, p.nail_w + 2,
+                        reservoir_end - 1.2 - inset), p)
 
-    def midwall_envelope(depth):
-        envelope = tall(inset_face(face, depth), p).intersect(
-            lifted_slab(p, -4, p.nail_h - depth)
-        )
-        envelope = round_top(envelope, p.nail_h - depth, p.top_fillet - depth, p, depth)
-        return envelope.intersect(
-            tall(box(-1, tip + depth, p.nail_w + 1, p.nail_l + 1), p),
-            lifted_slab(p, depth, p.nail_h * 2, offset_curve(bottom_curve(p), depth)),
-        )
-
-    socket = midwall_envelope((p.wall_th - glue_gap) / 2)
-    tongue = midwall_envelope((p.wall_th + glue_gap) / 2)
-    shell = chip.intersect(shell_region(0)).cut(
-        socket.cut(shell_region(overlap + glue_gap))
-    ).clean()
-    main = chip.cut(shell_region(overlap), shell_region(-glue_gap).cut(tongue)).clean()
-    if shared_volume(main, shell) > 1e-6:
-        raise RuntimeError('The reservoir joint has interference')
-    return main, shell
+    return lap_joint(chip, shell_region, tapered_envelope(p, face), 0.65, 0.05, p.wall_th)
 
 
 def check_channel(imported, path, p):
@@ -133,7 +101,7 @@ def check_channel(imported, path, p):
 
 def build(p, name):
     main, shell, path = make_chip(p)
-    output = Path(__file__).resolve().parent.parent / 'output'
+    output = Path(__file__).resolve().parents[2] / 'output'
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output) as staging:
         for piece, suffix in ((main, ''), (shell, '_right_reservoir')):
