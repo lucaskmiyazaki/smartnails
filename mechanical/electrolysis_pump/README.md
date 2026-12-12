@@ -138,3 +138,31 @@ Wear nitrile gloves. Uncured resin and isopropanol (IPA) are irritants.
 
 9. **Wire it up.** The **electrode next to valve 1** is the **cathode**, which makes H₂. Connect it to `P-` and connect the other electrode (anode, O₂) to `P+`. See the [ESP32 board wiring](../../electronics/esp32_lipo/README.md).
 
+## SmartNail geometry and perceived miniaturization
+
+Both prototypes have the same nominal body thickness of **3.3 mm**, but their external geometry changes how thick and long they appear.
+
+<table>
+  <tr>
+    <td><img src="images/07_nail_v1.png" alt="V1 SmartNail side profile" width="350"></td>
+    <td><img src="images/06_nail_v2.png" alt="V2 SmartNail side profile" width="350"></td>
+  </tr>
+  <tr>
+    <td><b>V1 — conventional profile</b></td>
+    <td><b>V2 — anatomically blended profile</b></td>
+  </tr>
+</table>
+
+V1 starts at the cuticle, creating a more visible step between the finger and the device. V2 extends proximally, blending into the natural dorsal curvature of the finger before the cuticle. This smoother transition makes the device appear thinner and shorter without reducing its nominal body thickness.
+
+The redesigned geometry also uses tapered lateral edges and a feathered distal tip to reduce visible bulk.
+
+<img src="images/08_nail_top.png" alt="Top view of the SmartNail with spiral microfluidic channel" width="350">
+
+*Top view of the spiral-channel prototype.*
+
+<img src="images/09_finger.png" alt="Natural dorsal finger and nail contour" width="350">
+
+*Anatomical reference for the proximal finger curvature and nail profile used to guide the blended geometry.*
+
+The reduction in perceived thickness and length is a qualitative design observation; it has not yet been quantified through a controlled perceptual study.
