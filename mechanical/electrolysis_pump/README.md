@@ -138,6 +138,28 @@ Wear nitrile gloves. Uncured resin and isopropanol (IPA) are irritants.
 
 9. **Wire it up.** The **electrode next to valve 1** is the **cathode**, which makes H₂. Connect it to `P-` and connect the other electrode (anode, O₂) to `P+`. See the [ESP32 board wiring](../../electronics/esp32_lipo/README.md).
 
+## Liquid delivery location: fingertip vs. cuticle
+
+The outlet location affects how much control the user has over the delivered liquid, independently of the pumping mechanism.
+
+<table>
+  <tr>
+    <td><img src="images/10_fingertip_deliver.png" alt="Liquid delivered to the fingertip" width="350"></td>
+    <td><img src="images/11_cuticle_deliver.png" alt="Liquid spreading around the cuticle" width="350"></td>
+  </tr>
+  <tr>
+    <td><b>Fingertip delivery</b></td>
+    <td><b>Cuticle delivery</b></td>
+  </tr>
+</table>
+
+- **Fingertip delivery:** Places the liquid on an accessible contact surface, allowing the user to manipulate, spread, or transfer it through deliberate touch. Viscous liquids can also be manipulated between the fingertips.
+- **Cuticle delivery:** The liquid tends to accumulate and spread around the base of the nail and surrounding skin, making it messier and harder for the user to manipulate or transfer intentionally.
+
+Fingertip delivery is therefore preferred for applications that require controlled, intentional interaction with the dispensed liquid. This refers to user control after dispensing, rather than the precision of the pump itself.
+
+These observations are qualitative; the two outlet locations have not yet been compared through a controlled user study.
+
 ## SmartNail geometry and perceived miniaturization
 
 Both prototypes have the same nominal body thickness of **3.3 mm**, but their external geometry changes how thick and long they appear.
