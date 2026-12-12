@@ -4,7 +4,7 @@ from shapely.geometry import box
 
 from .spiral_chip import (
     ROOF_CUT_CLEARANCE, bottom_curve, cuticle_curve, inset_face, lifted_slab, offset_curve, round_top,
-    tall, tip_roof_clip, tip_y,
+    round_side_shoulders, tall, tip_roof_clip, tip_y,
 )
 
 
@@ -49,5 +49,5 @@ def tapered_envelope(p, face):
             )).clean()
         if p.tip_top_taper_l:
             envelope = envelope.intersect(tip_roof_clip(p,depth)).clean()
-        return envelope
+        return round_side_shoulders(envelope,p,depth)
     return midwall_envelope

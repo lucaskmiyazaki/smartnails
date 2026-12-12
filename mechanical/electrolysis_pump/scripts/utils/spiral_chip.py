@@ -53,6 +53,10 @@ class Params:
     back_edge_h: float = 0.0    # cuticle edge thickness
     back_taper_l: float = 0.0  # 0 disables the top taper
     tip_top_taper_l: float = 0.0  # 0 keeps the original trimmed tip
+    side_taper_w: float = 0.0   # width of each rounded top shoulder
+    side_edge_h: float = 1.25
+    cavity_side_inset: float = 0.0
+    channel_layout_inset: float = 0.0  # extra lateral setback for the storage path
     nail_curvature_height: float = 1.75
     nail_curvature_width: float = 15.0
     curvature_sections: int = 24 # ellipse sample points across the width for the lift spline
@@ -483,6 +487,38 @@ def tip_roof_clip(p, depth=0.0):
     return clip.mirror('XZ').translate(cq.Vector(0, p.nail_l + tip_y(p), 0))
 
 
+def round_side_shoulders(shape, p, depth=0.0):
+    """Round the top toward each side without changing the lifted underside."""
+    width = p.side_taper_w
+    if not width:
+        return shape
+    if not 0 < width < p.nail_w / 2 - depth or not 0 < p.side_edge_h < p.nail_h:
+        raise ValueError('Invalid side shoulder width or edge thickness')
+    y = tip_y(p) - trim_extra(p) - 2
+    z_hi = p.nail_h + p.nail_curvature_height + 5
+    z_top = p.nail_h + ROOF_CUT_CLEARANCE
+    reach = cq.Vector(0, p.nail_l + 5 - y, 0)
+    cutters = []
+    for sign in (-1, 1):
+        edge_x = p.nail_w / 2 + sign * (p.nail_w / 2 - depth)
+        curve = []
+        for theta in np.linspace(0, math.pi / 2, 48):
+            x = edge_x - sign * width * (1 - math.sin(theta))
+            z = p.side_edge_h + (z_top - p.side_edge_h) * math.cos(theta)
+            curve.append(cq.Vector(x, y, lift(x, p) + z - depth))
+        outside = cq.Vector(edge_x + sign * (depth + 1), y, curve[-1].z)
+        top_outside = cq.Vector(outside.x, y, z_hi)
+        top_inside = cq.Vector(curve[0].x, y, z_hi)
+        edges = [cq.Edge.makeSpline(curve),
+                 cq.Edge.makeLine(curve[-1], outside),
+                 cq.Edge.makeLine(outside, top_outside),
+                 cq.Edge.makeLine(top_outside, top_inside),
+                 cq.Edge.makeLine(top_inside, curve[0])]
+        face = cq.Face.makeFromWires(cq.Wire.assembleEdges(edges))
+        cutters.append(cq.Solid.extrudeLinear(face, reach))
+    return shape.cut(*cutters).clean()
+
+
 # ---------------------------------------------------------------- CAD
 
 def prism(poly, z0, h):
@@ -613,6 +649,7 @@ def make_body_and_cavity_space(p, face):
         shape=shape.intersect(lifted_slab(p,-4,H+ROOF_CUT_CLEARANCE,rear_roof=rear)).clean()
     if p.tip_top_taper_l:
         shape=shape.intersect(tip_roof_clip(p)).clean()
+    shape=round_side_shoulders(shape,p)
     if not shape.isValid() or len(shape.Solids())!=1:
         raise RuntimeError('Outer body invalid')
     body=shape
@@ -634,6 +671,7 @@ def make_body_and_cavity_space(p, face):
                                       rear_roof=offset_curve(rear,-t))).clean()
     if p.tip_top_taper_l:
         keep=keep.intersect(tip_roof_clip(p,t)).clean()
+    keep=round_side_shoulders(keep,p,t)
     if not keep.isValid() or len(keep.Solids())!=1:
         raise RuntimeError('Cavity space invalid')
 
@@ -641,7 +679,7 @@ def make_body_and_cavity_space(p, face):
 
 
 def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
-    """Add the rear electrode blocks and return the blank with its 45-degree bores."""
+    """Add the rear electrode blocks and return the blank and its electrode bores."""
     t=p.wall_th; H=p.nail_h; R=p.top_fillet
     # Two electrode blocks on the curved back wall, their tops
     # electrode_block_drop below the nail top. Exactly flush tops leave
@@ -689,6 +727,14 @@ def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
                 raise RuntimeError('Could not locate the electrode block blend edges')
             block=block.fillet(bottom_round,blend_edges)
         body=body.fuse(block)
+
+    if flat:
+        start=p.nail_l+side+1
+        end=p.nail_l-t-0.35
+        bores=[cq.Solid.makeCylinder(
+            p.electrode_diameter/2, start-end, cq.Vector(x,start,H/2), cq.Vector(0,-1,0),
+        ) for x in centers]
+        return body,bores
 
     # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
     # through the reservoir's curved inner wall instead of running to the

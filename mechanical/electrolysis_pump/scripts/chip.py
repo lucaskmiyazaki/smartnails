@@ -70,10 +70,13 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     flat = shape == 'flat'
     defaults = dict(nail_h=3.3, wall_th=0.4, tip_h=1.5, top_fillet=1.4,
                     back_edge_h=0, back_taper_l=5.0, tip_top_taper_l=5.0,
-                    electrode_block_bottom_fillet=0.35)
+                    electrode_block_bottom_fillet=0.35,
+                    side_taper_w=3.0, side_edge_h=1.25, cavity_side_inset=0.35,
+                    channel_layout_inset=0.65)
     if flat:
         defaults.update(nail_curvature_height=0, top_fillet=0, back_taper_l=0,
-                        tip_top_taper_l=0)
+                        tip_top_taper_l=0, side_taper_w=0, cavity_side_inset=0,
+                        channel_layout_inset=0)
     p = replace((thumb_params if shape == 'thumb' else index_params)(),
                 **(defaults | overrides))
     if not 0 < 2 * p.wall_th < p.nail_h or not 0 < p.tip_h <= p.nail_h:
@@ -100,6 +103,17 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
         outer, space = make_body_and_cavity_space(p, face)
         envelope = tapered_envelope(p, face)
 
+    if not 0 <= p.cavity_side_inset < p.nail_w / 2:
+        raise ValueError('Invalid cavity side inset')
+    if p.cavity_side_inset:
+        factor = 1 - 2 * p.cavity_side_inset / p.nail_w
+        center = (p.nail_w / 2, 0)
+        cavity_outline = scale(outline.buffer(-p.wall_th), xfact=factor, origin=center)
+        if cavity_outline.geom_type != 'Polygon' or cavity_outline.is_empty:
+            raise ValueError('The narrowed cavities do not fit the chip')
+        space = space.intersect(tall(cavity_outline, p)).clean()
+        outline = scale(outline, xfact=factor, origin=center)
+
     # Route in coordinates with the reservoir at +Y, then reflect the
     # layout through the chip midpoint for the tip-reservoir version.
     sign = -1 if inverse else 1
@@ -114,17 +128,22 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
 
     routing_outline = (translate(scale(outline, yfact=-1, origin=(0, 0)),
                                  yoff=2 * midpoint) if inverse else outline)
+    layout_width = p.nail_w - 2 * p.cavity_side_inset
+    if not 0 <= p.channel_layout_inset < layout_width / 2:
+        raise ValueError('Invalid channel layout inset')
+    layout_outline = scale(routing_outline, xfact=1 - 2 * p.channel_layout_inset / layout_width,
+                           origin=(p.nail_w / 2, 0))
     spiral = channel_shape == 'spiral'
     if spiral:
-        points, boundary = make_spiral_path(p, routing_outline)
+        points, boundary = make_spiral_path(p, layout_outline)
     else:
-        points, boundary = serpentine_path(p, routing_outline, loop_n)
+        points, boundary = serpentine_path(p, layout_outline, loop_n)
     refill_xy = None
     if spiral and not inverse:
         if p.hole_diameter > p.channel_w:
             raise ValueError('hole_diameter must not exceed channel_w')
-        channel_outline = make_channel_polygon(p, outline, points)
-        _, _, refill_xy = make_front_path(p, outline)
+        channel_outline = make_channel_polygon(p, layout_outline, points)
+        _, _, refill_xy = make_front_path(p, layout_outline)
     else:
         path = LineString([(x, y_actual(y)) for x, y in points])
         channel_outline = path.buffer(p.channel_w / 2, quad_segs=8)
@@ -212,7 +231,18 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     if gallery is not None and shared_volume(gallery, channel) > 1e-6:
         raise ValueError('The rear outlet gallery intersects an upstream spiral pass')
 
-    if electrode_block and not inverse:
+    if flat and not electrode_block:
+        electrodes = [y_bore(x, p.nail_l + 1, p.nail_l - p.wall_th - 0.35,
+                             p.nail_h / 2, p.electrode_diameter) for x in electrode_xs]
+    elif flat and inverse:
+        # The flat block geometry is built at +Y and reflected with its bores.
+        def reflect(part):
+            return part.mirror('XZ').translate(cq.Vector(0, 2 * midpoint, 0))
+
+        blank, bores = back_electrodes(reflect(outer), p, reservoir_outline, flat=True,
+                                      centers=electrode_xs)
+        outer, electrodes = reflect(blank), [reflect(bore) for bore in bores]
+    elif electrode_block and not inverse:
         outer, electrodes = back_electrodes(outer, p, reservoir_outline, flat=flat,
                                             centers=electrode_xs)
     else:
@@ -295,7 +325,7 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     shell = None
     if detachable:
         shell_end = p.nail_l + (2 * p.wall_th + p.electrode_diameter + 1
-                                if electrode_block and not inverse else 1)
+                                if electrode_block and (flat or not inverse) else 1)
 
         def shell_region(inset):
             return region(electrode_midpoint + inset, boundary + 1.2 + inset,

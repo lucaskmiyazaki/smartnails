@@ -39,12 +39,13 @@ Set `detachable=True` in the thumb example to also export its reservoir shell.
 | `electrode_block` | Automatic | Regular chips use rear blocks. Inverse chips use bare top bores. Override with `--electrode-block` or `--no-electrode-block`. |
 | `loop_n` | `None` | Fit as many serpentine loops as the available length allows, or give an explicit loop count. |
 
-With `inverse=False`, the reservoir is at the cuticle end. Two blocks on the
+With `inverse=False`, the reservoir is at the cuticle end. On curved chips, two blocks on the
 rear wall hold the 45° electrode bores when blocks are enabled. Without
 blocks, the electrode bores enter from the top. The serpentine outlet faces through
 the tip wall. The regular spiral has a center underside outlet and a top
 refill hole near the tip, with a separate channel feeding the outer spiral.
-Inverse variants use top-entry electrodes at the tip. The inverse spiral
+Flat variants have horizontal electrode bores through the reservoir end
+wall. Curved inverse variants use top-entry electrodes at the tip. The inverse spiral
 routes its outlet above the storage passes. When enabled, the two baffle
 segments sit between the reservoir valve and its nearest electrode.
 One-piece reservoirs also have two short separator ribs between the
@@ -67,6 +68,9 @@ All dimensions are in mm. Pass overrides as keyword arguments, for example `buil
 | Cuticle edge thickness and taper length | `back_edge_h`, `back_taper_l` | An elliptical top blends from a zero-thickness cuticle rim into full thickness over 5.0 on index and thumb. The underside follows the original arch. Set `back_taper_l=0` for an untapered rear. |
 | Back and tip outline widths | `back_w`, `tip_w` | 12.0 and 10.5 on index and thumb |
 | Top edge fillet | `top_fillet` | 1.4 on index and thumb, 0 on flat |
+| Rounded side shoulders | `side_taper_w`, `side_edge_h` | An elliptical blend over 3.0 at each side of the curved shapes, with a nominal 1.25 thickness at the widest edge. |
+| Cavity side setback | `cavity_side_inset` | 0.35 per side at the widest section on index and thumb. The storage channel keeps its specified width. |
+| Extra storage layout setback | `channel_layout_inset` | 0.65 per side on index and thumb. The spiral and serpentine are routed within this narrower footprint at their normal channel width. |
 | Channel width | `channel_w` | 1.4 |
 | Nominal reservoir depth | `reservoir_w` | 6.0 along the chip length |
 | Reservoir valve and outlet diameters | `valve1_diameter`, `valve2_diameter` | 0.65 and 0.80 |
