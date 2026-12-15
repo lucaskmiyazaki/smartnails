@@ -248,17 +248,24 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     else:
         electrode_y = y_actual(p.nail_l - 1.8)
         if electrode_block:
-            pads = [vertical_bore(x, electrode_y, arch(x) + p.nail_h - 0.75,
-                                  arch(x) + p.nail_h + 0.45,
-                                  p.electrode_diameter + 2 * p.wall_th)
-                    for x in electrode_xs]
+            # Rise toward the tip at 45 degrees, keeping each pad coaxial with its bore.
+            axis = cq.Vector(0, -1, 1).normalized()
+            pads, electrodes = [], []
+            for x in electrode_xs:
+                base = cq.Vector(x, electrode_y, arch(x) + p.nail_h - 0.75)
+                radius = p.electrode_diameter / 2
+                length = 1.2 * 2 ** 0.5
+                pads.append(cq.Solid.makeCylinder(radius + p.wall_th, length, base, axis))
+                electrodes.append(cq.Solid.makeCylinder(
+                    radius, length + 2, base - axis, axis))
             if any(shared_volume(pad, outer) <= 1e-6 for pad in pads):
                 raise ValueError('An electrode pad does not meet the chip roof')
             outer = outer.fuse(*pads)
-        electrodes = [vertical_bore(
-            x, electrode_y, arch(x) + (floor(electrode_y) + p.nail_h - p.wall_th) / 2,
-            arch(x) + p.nail_h + 1, p.electrode_diameter,
-        ) for x in electrode_xs]
+        else:
+            electrodes = [vertical_bore(
+                x, electrode_y, arch(x) + (floor(electrode_y) + p.nail_h - p.wall_th) / 2,
+                arch(x) + p.nail_h + 1, p.electrode_diameter,
+            ) for x in electrode_xs]
     for bore, cavity in [(outlet, channel), *((e, reservoir) for e in electrodes)]:
         if shared_volume(bore, cavity) <= 1e-6 or not bore.cut(outer).Solids():
             raise ValueError('A port does not connect its cavity to the exterior')
