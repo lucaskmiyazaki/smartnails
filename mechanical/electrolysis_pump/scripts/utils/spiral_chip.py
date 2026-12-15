@@ -678,7 +678,7 @@ def make_body_and_cavity_space(p, face):
     return shape, keep
 
 
-def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
+def back_electrodes(body, p, res_poly, *, flat=False, centers=None, block_angle=45):
     """Add the rear electrode blocks and return the blank and its electrode bores."""
     t=p.wall_th; H=p.nail_h; R=p.top_fillet
     # Two electrode blocks on the curved back wall, their tops
@@ -736,11 +736,14 @@ def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
         ) for x in centers]
         return body,bores
 
-    # Electrode bores, 45 degrees in YZ. The bore stops just after breaking
+    # Electrode bores in YZ. The bore stops just after breaking
     # through the reservoir's curved inner wall instead of running to the
     # reservoir center, so it never reaches the bottom wall.
     bores=[]
     re=p.electrode_diameter/2
+    angle=math.radians(block_angle)
+    c,s=math.cos(angle),math.sin(angle)
+    direction=cq.Vector(0,-c,-s)
     for x in centers:
         yb0=wall_y(x)+side/2
         faces=[wall_y(x+dx,t) for dx in (-re,0,re)]
@@ -748,17 +751,16 @@ def back_electrodes(body, p, res_poly, *, flat=False, centers=None):
         rx0,rx1=x_limits(res_poly,face_min-0.3)
         if x-re<rx0 or x+re>rx1:
             raise ValueError('Electrode bore misses the reservoir')
-        # End-cap disk spans +-re/sqrt(2) in Y; push it fully past the face.
-        yend=face_min-re/math.sqrt(2)-re
+        # Push the entire tilted end cap past the inner face.
+        yend=face_min-re*s-re
         dy=yb0-yend
-        if H-mount_drop-dy-re/math.sqrt(2) < t:
-            raise ValueError('45-degree hole would penetrate the bottom wall')
-        if H-(yb0-face_max)+re*math.sqrt(2) > H-t:
+        if H-mount_drop-dy*s/c-re*c < t:
+            raise ValueError('Electrode bore would penetrate the bottom wall')
+        if H-mount_drop-(yb0-face_max)*s/c+re/c > H-t:
             raise ValueError('Electrode bore enters above the reservoir ceiling')
-        direction=cq.Vector(0,-1,-1).normalized()
         extra=3*p.electrode_diameter
         origin=cq.Vector(x,yb0,H-mount_drop+(0 if flat else lift(x,p)))-direction.multiply(extra)
-        bores.append(cq.Solid.makeCylinder(re,math.sqrt(2)*dy+extra,
+        bores.append(cq.Solid.makeCylinder(re,dy/c+extra,
                                             origin,direction))
     return body, bores
 

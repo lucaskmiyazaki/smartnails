@@ -1,6 +1,6 @@
 """Composable CAD generator for the electrolysis pump."""
 from dataclasses import replace
-from math import isfinite
+from math import cos, isfinite, radians, sin
 from pathlib import Path
 
 import cadquery as cq
@@ -9,7 +9,7 @@ from shapely.geometry import LineString, box
 
 from utils.chip_geometry import lap_joint, shared_volume, tapered_envelope, vertical_bore
 from utils.spiral_chip import (
-    back_electrodes, floor_z, lift, lifted_slab, make_body_and_cavity_space,
+    back_electrodes, floor_z, lift, make_body_and_cavity_space,
     make_channel_polygon, make_front_path, make_outline, make_spiral_path,
     tall, tip_y, valve1_z, x_limits,
 )
@@ -54,19 +54,27 @@ def flat_envelope(p, depth):
 def build_chip(shape='index', channel_shape='serpentine', inverse=False,
                detachable=False, baffle=False, *, loop_n=None, overlap=0.65,
                glue_gap=0.05, baffle_gap=0.65, electrode_x_offsets=None,
-               electrode_block=None, with_volumes=False, **overrides):
+               electrode_block=None, block_angle=45, hole=None, with_volumes=False, **overrides):
     """Return (main, reservoir_shell) as CadQuery solids in assembled coordinates.
 
     The second item is None for a one-piece chip. Dimensions in overrides
     are keyword fields of spiral_chip.Params. Flat is a rectangular slab.
     electrode_x_offsets gives the left and right bore offsets from center in mm.
     electrode_block defaults to rear blocks on regular chips and bare bores on inverse chips.
+    block_angle is measured above horizontal in degrees for curved electrode blocks.
+    hole selects 'front' (default) or 'bottom' for serpentine channels only.
     With with_volumes=True, append a dict of cavity volumes in mm³.
     """
     if shape not in ('index', 'thumb', 'flat'):
         raise ValueError("shape must be 'index', 'thumb', or 'flat'")
     if channel_shape not in ('serpentine', 'spiral'):
         raise ValueError("channel_shape must be 'serpentine' or 'spiral'")
+    if hole is not None and channel_shape != 'serpentine':
+        raise ValueError('hole is only available for serpentine channels')
+    if hole not in (None, 'front', 'bottom'):
+        raise ValueError("hole must be 'front' or 'bottom'")
+    if not 0 < block_angle < 90:
+        raise ValueError('block_angle must be between 0 and 90 degrees, exclusive')
     flat = shape == 'flat'
     defaults = dict(nail_h=3.3, wall_th=0.4, tip_h=1.5, top_fillet=1.4,
                     back_edge_h=0, back_taper_l=5.0, tip_top_taper_l=5.0,
@@ -168,53 +176,15 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
     sx, sy = points[0]
     ex, ey = points[-1]
     ceiling = p.nail_h - p.wall_th
-    gallery = None
-    rear_taper = not flat and p.back_taper_l > 0
-    rear_bore_z = max(p.back_edge_h / 2, p.valve2_diameter / 2 + 0.15)
-    if spiral and inverse:
-        # The rear outlet crosses the spiral above it with a full wall
-        # between the bores. Only the spiral endpoint joins the gallery.
-        r = p.valve2_diameter / 2
-        gallery_z = ceiling - r - 0.05
-        ceiling = gallery_z - r - p.wall_th
-        if ceiling <= p.wall_th:
-            raise ValueError('The body is too thin for the inverse spiral outlet')
-        # Limit the roof only where the gallery crosses the spiral.
-        strip = region(ex - r - p.wall_th, tip - 1, ex + r + p.wall_th, ey)
-        low_roof = (cq.Solid.makeBox(p.nail_w + 2, p.nail_l - tip + 2, ceiling + 5,
-                                    cq.Vector(-1, tip - 1, -5)) if flat else
-                    lifted_slab(p, -4, ceiling))
-        channel = channel.cut(strip.cut(low_roof))
-        if rear_taper:
-            bend_y = channel_outline.bounds[3] + r
-            edge_y = p.nail_l - 1.2
-            if bend_y >= edge_y:
-                raise ValueError('The spiral leaves no room for the rear outlet bend')
-            start = cq.Vector(ex, bend_y, arch(ex) + gallery_z)
-            end = cq.Vector(ex, edge_y, arch(ex) + rear_bore_z)
-            delta = end - start
-            direction = delta.normalized()
-            slope = cq.Solid.makeCylinder(r, delta.Length + 0.2,
-                                          start - direction.multiply(0.1), direction)
-            upper = y_bore(ex, ey, y_actual(bend_y) - 0.1, start.z, p.valve2_diameter)
-            rear = y_bore(ex, y_actual(edge_y) + 0.1, tip - 1, end.z, p.valve2_diameter)
-            gallery = upper.fuse(slope, rear)
-            inside_wall = tall(box(-1, tip, p.nail_w + 1, p.nail_l - 0.6), p)
-            if shared_volume(gallery.cut(outer), inside_wall) > 1e-6:
-                raise ValueError('The rear outlet gallery breaks through the tapered roof')
-        else:
-            gallery = y_bore(ex, ey, tip - 1, arch(ex) + gallery_z, p.valve2_diameter)
-        riser = vertical_bore(ex, y_actual(ey), arch(ex) + floor(y_actual(ey)) + 0.05,
-                              arch(ex) + gallery_z, p.valve2_diameter)
-        outlet = gallery.fuse(riser)
-    elif spiral:
-        outlet = vertical_bore(ex, ey, arch(ex) - 0.5, arch(ex) + floor(ey) + 0.25,
-                               p.valve2_diameter)
+    if spiral or hole == 'bottom':
+        outlet_y = y_actual(ey)
+        outlet = vertical_bore(ex, outlet_y, arch(ex) - 0.5,
+                               arch(ex) + floor(outlet_y) + 0.25, p.valve2_diameter)
     else:
         end_floor = floor(y_actual(tip))
         z = arch(ex) + (end_floor + ceiling) / 2
-        if inverse and rear_taper:
-            z = arch(ex) + rear_bore_z
+        if inverse and not flat and p.back_taper_l > 0:
+            z = arch(ex) + max(p.back_edge_h / 2, p.valve2_diameter / 2 + 0.15)
         elif not inverse and not flat and p.tip_top_taper_l:
             z = arch(ex) + p.nail_h - p.tip_h + p.valve2_diameter / 2 + 0.15
         outlet = y_bore(ex, ey, tip - 1, z, p.valve2_diameter)
@@ -228,8 +198,6 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
             raise ValueError(f'The {label} does not fit as one continuous cavity')
         if shared_volume(valve, solid) <= 1e-6:
             raise ValueError(f'The valve misses the {label}')
-    if gallery is not None and shared_volume(gallery, channel) > 1e-6:
-        raise ValueError('The rear outlet gallery intersects an upstream spiral pass')
 
     if flat and not electrode_block:
         electrodes = [y_bore(x, p.nail_l + 1, p.nail_l - p.wall_th - 0.35,
@@ -244,17 +212,18 @@ def build_chip(shape='index', channel_shape='serpentine', inverse=False,
         outer, electrodes = reflect(blank), [reflect(bore) for bore in bores]
     elif electrode_block and not inverse:
         outer, electrodes = back_electrodes(outer, p, reservoir_outline, flat=flat,
-                                            centers=electrode_xs)
+                                            centers=electrode_xs, block_angle=block_angle)
     else:
         electrode_y = y_actual(p.nail_l - 1.8)
         if electrode_block:
-            # Rise toward the tip at 45 degrees, keeping each pad coaxial with its bore.
-            axis = cq.Vector(0, -1, 1).normalized()
+            # Measure from horizontal toward the tip and retain the 1.2 mm rise.
+            angle = radians(block_angle)
+            axis = cq.Vector(0, -cos(angle), sin(angle))
+            length = 1.2 / axis.z
             pads, electrodes = [], []
             for x in electrode_xs:
                 base = cq.Vector(x, electrode_y, arch(x) + p.nail_h - 0.75)
                 radius = p.electrode_diameter / 2
-                length = 1.2 * 2 ** 0.5
                 pads.append(cq.Solid.makeCylinder(radius + p.wall_th, length, base, axis))
                 electrodes.append(cq.Solid.makeCylinder(
                     radius, length + 2, base - axis, axis))
@@ -378,6 +347,9 @@ def main(argv=None):
     parser.add_argument('--channel-shape', choices=('serpentine', 'spiral'),
                         default='serpentine')
     parser.add_argument('--inverse', action='store_true', help='Put the reservoir at the tip')
+    parser.add_argument('--hole', choices=('front', 'bottom'), help='Serpentine outlet (default: front)')
+    parser.add_argument('--block-angle', type=float, default=45,
+                        help='Curved block bore angle above horizontal in degrees (default: 45)')
     parser.add_argument('--detachable', action='store_true', help='Export a separate reservoir shell')
     parser.add_argument('--baffle', action='store_true', help='Add reservoir baffles')
     parser.add_argument('--electrode-block', action=argparse.BooleanOptionalAction,
@@ -395,7 +367,7 @@ def main(argv=None):
         name, sep, value = item.partition('=')
         if not sep or not name.isidentifier() or name in {
             'shape', 'channel_shape', 'inverse', 'detachable', 'baffle', 'with_volumes',
-            'electrode_x_offsets', 'electrode_block',
+            'electrode_x_offsets', 'electrode_block', 'hole', 'block_angle',
         }:
             parser.error(f'invalid parameter override {item!r}')
         try:
@@ -420,7 +392,7 @@ def main(argv=None):
         export_chip(output, shape=args.shape, channel_shape=args.channel_shape,
                     inverse=args.inverse, detachable=args.detachable,
                     baffle=args.baffle, electrode_x_offsets=args.electrode_x_offsets,
-                    electrode_block=args.electrode_block,
+                    electrode_block=args.electrode_block, block_angle=args.block_angle, hole=args.hole,
                     **overrides)
     except (TypeError, ValueError, RuntimeError, OSError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')

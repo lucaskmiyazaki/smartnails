@@ -37,16 +37,20 @@ Set `detachable=True` in the thumb example to also export its reservoir shell.
 | `detachable` | `False` | Set to `True` for a separate reservoir shell with a stepped lap joint. |
 | `baffle` | `False` | Set to `True` for two ribs inside the reservoir. |
 | `electrode_block` | Automatic | Regular chips use rear blocks. Inverse chips use bare top bores. Override with `--electrode-block` or `--no-electrode-block`. |
+| `block_angle` | `45` | Curved electrode bore angle above horizontal in degrees, between 0 and 90 exclusive. Use `--block-angle 30` to match the reversed examples. |
+| `hole` | `front` for serpentine | Use `--hole front` for the end wall opposite the reservoir or `--hole bottom` for the underside at the last pass. Omit for spirals. |
 | `loop_n` | `None` | Fit as many serpentine loops as the available length allows, or give an explicit loop count. |
 
 With `inverse=False`, the reservoir is at the cuticle end. On curved chips, two blocks on the
-rear wall hold the 45° electrode bores when blocks are enabled. Without
-blocks, the electrode bores enter from the top. The serpentine outlet faces through
-the tip wall. The regular spiral has a center underside outlet and a top
+rear wall hold the angled electrode bores when blocks are enabled. Without
+blocks, the electrode bores enter from the top. The default serpentine outlet
+faces through the tip wall. The regular spiral has a center underside outlet and a top
 refill hole near the tip, with a separate channel feeding the outer spiral.
 Flat variants have horizontal electrode bores through the reservoir end
-wall. Curved inverse variants use top-entry electrodes at the tip. The inverse spiral
-routes its outlet above the storage passes. When enabled, the two baffle
+wall. Curved inverse variants use top-entry electrodes at the tip. When enabled,
+the blocks tilt toward the tip at `block_angle`. The inverse spiral has a single
+opening at the spiral center on the underside, with no separate refill hole.
+When enabled, the two baffle
 segments sit between the reservoir valve and its nearest electrode.
 One-piece reservoirs also have two short separator ribs between the
 electrodes. Each rib is 0.65 mm long and the gap between them is 1.30 mm.

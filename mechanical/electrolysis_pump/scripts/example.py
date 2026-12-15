@@ -18,12 +18,16 @@ def main():
         #('example_flat3', 'flat', 'serpentine', False, False, False),
         #('example_flat2', 'flat', 'serpentine', False, False, False),
         #('example_flat1', 'flat', 'serpentine', False, False, False),
-        ('reverse_spiral', 'index', 'spiral', True, False, True),
+        #('reverse_spiral', 'index', 'spiral', True, False, True),
+        ('reverse_serpentine', 'index', 'serpentine', True, False, True),
     )
     overrides = {
         'example_thumb_spiral': {'electrode_x_offsets': (-2.95, 0.0)},
         'example_index_spiral': {'channel_layout_inset': 0.35, 'channel_w': 1.35, 'electrode_x_offsets': (-2.95, 0.0)},
-        'reverse_spiral': {'channel_layout_inset': 0.25, 'channel_w': 1.4, 'electrode_x_offsets': (-2, 1)},
+        'reverse_spiral': {'channel_layout_inset': 0.25, 'channel_w': 1.4,
+                           'electrode_x_offsets': (-2, 1), 'block_angle': 30},
+        'reverse_serpentine': {'channel_layout_inset': 0.25, 'channel_w': 1.75,
+                               'electrode_x_offsets': (-2, 1), 'block_angle': 30, 'hole': 'bottom'},
         'example_flat0': {'channel_w': 1.81, 'electrode_x_offsets': (-2.95, 0.0)},
         'example_flat1': {'channel_w': 1.81, 'electrode_x_offsets': (-2.95, 1)},
         'example_flat2': {'channel_w': 1.81, 'electrode_x_offsets': (-2.95, 2)},
