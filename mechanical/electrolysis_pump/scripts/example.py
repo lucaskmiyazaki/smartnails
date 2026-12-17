@@ -18,8 +18,8 @@ def main():
         #('example_flat3', 'flat', 'serpentine', False, False, False),
         #('example_flat2', 'flat', 'serpentine', False, False, False),
         #('example_flat1', 'flat', 'serpentine', False, False, False),
-        #('reverse_spiral', 'index', 'spiral', True, False, True),
-        ('reverse_serpentine', 'index', 'serpentine', True, False, True),
+        ('reverse_spiral', 'index', 'spiral', True, True, True),
+        ('reverse_serpentine', 'index', 'serpentine', True, True, True),
     )
     overrides = {
         'example_thumb_spiral': {'electrode_x_offsets': (-2.95, 0.0)},
