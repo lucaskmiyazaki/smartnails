@@ -41,6 +41,20 @@ Electrolysis generates gas inside the chamber, producing pressure to drive the s
 
 *Updated serpentine chip with cotton inside the electrolysis chamber.*
 
+### PVA cryogel preparation (microfluidic chip)
+
+1. Prepare a 5% aqueous PVA solution by heating and stirring until homogeneous.
+2. Inject the solution into the chip's electrolysis chamber only. Keep the fluid-delivery channel free of PVA.
+3. Place the filled chips in the 3D-printed freezer rack and carry out three freeze–thaw cycles to form the cryogel in situ.
+4. Inject the 20% NaCl electrolyte solution into the electrolysis chamber to hydrate the cryogel. Do not immerse the chip.
+5. Inspect the gel for shrinkage and measure its electrical resistance.
+
+<img src="media/pva-preparation-cad.png" width="960" alt="CAD-derived workflow showing PVA injection into the chip, chips in the freezer rack, and electrolyte injection into the chamber">
+
+*Preparation workflow illustrated with the actual eight-slot freezer-rack STL and an earlier serpentine chip CAD model. The syringes and gel are schematic; the chip geometry is illustrative rather than the latest revision.*
+
+The exact freezing/thawing durations, initial salt content of the PVA solution and chip-specific conditioning duration have not been confirmed.
+
 ## 3. Results
 
 ### Electrical resistance
@@ -159,4 +173,3 @@ In the unfilled electrolysis chamber, generated gas accumulated in an unintended
 
 *Observed PVA shrinkage, leaving visible gaps between the gel and chamber walls.*
 
-> **Safety note:** These are bench-test observations, not validation for wearable use. Aqueous NaCl electrolysis can generate chlorine and other reactive chlorine species as well as hydrogen; the generated gas should not be assumed to be air or hydrogen alone. A safer electrolyte and gas/pressure safety assessment are needed before further powered optimization or use on a person or animal. See [OpenStax: Electrolysis](https://openstax.org/books/chemistry/pages/17-7-electrolysis).
