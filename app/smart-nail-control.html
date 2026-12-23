@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Nail — Pump Control</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#172421;background:#eef3f1;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px}
+main{width:min(100%,400px);background:white;border:1px solid #dae3de;border-radius:22px;padding:28px;box-shadow:0 12px 40px #17372e0c}
+h1{font-size:25px;margin:0 0 6px;letter-spacing:-.7px}p{font-size:14px;color:#64736c;margin:0}
+.connection{display:flex;align-items:center;gap:8px;margin:24px 0 12px;font-size:14px;font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;background:#a3aba7}.dot.connected{background:#16966b}
+button{font:inherit;font-weight:650;min-height:48px;border:1px solid transparent;border-radius:12px;cursor:pointer;transition:opacity .15s}
+button:focus-visible{outline:3px solid #77bda8;outline-offset:3px}button:disabled{opacity:.38;cursor:not-allowed}
+#connect{width:100%;background:#eaf1ee;color:#204d3e;border-color:#d5e4dc}
+.controls{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:20px}
+#on{background:#197451;color:white}#off{background:#a83b36;color:white}
+.readout{margin:20px 0 0;padding:18px;background:#f5f7f6;border-radius:12px}
+.readout small{color:#64736c}#command{display:block;font-size:27px;letter-spacing:-.6px;margin-top:4px}
+#message{min-height:42px;margin-top:14px;line-height:1.45;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>Smart Nail</h1><p>Bluetooth pump control</p>
+<div class="connection"><span id="dot" class="dot"></span><span id="status" role="status">Disconnected</span></div>
+<button id="connect">Connect Smart Nail</button>
+<div class="readout"><small>Last command sent</small><strong id="command">—</strong></div>
+<div class="controls"><button id="on" disabled>Turn ON</button><button id="off" disabled>Turn OFF</button></div>
+<p id="message" aria-live="polite">Connect to your ESP32 to begin.</p>
+</main>
+<script>
+const SERVICE_UUID = '12345678-1234-1234-1234-123456789abc';
+const CHAR_UUID = '12345678-1234-1234-1234-123456789abd';
+const $ = id => document.getElementById(id);
+let device = null, characteristic = null, busy = false;
+function connected() { return Boolean(device?.gatt?.connected && characteristic); }
+function render() {
+  const active = connected();
+  $('status').textContent = active ? 'Connected' : 'Disconnected';
+  $('dot').classList.toggle('connected', active);
+  $('connect').textContent = active ? 'Disconnect' : 'Connect Smart Nail';
+  $('connect').disabled = busy || !navigator.bluetooth;
+  $('on').disabled = $('off').disabled = busy || !active;
+}
+function message(s) { $('message').textContent = s; }
+function reset() {
+  characteristic = null;
+  $('command').textContent = '—';
+  render();
+}
+function disconnected(event) {
+  if (event.target !== device) return;
+  reset();
+  message('Disconnected. Your firmware switches the pump off on disconnect.');
+}
+async function write(command) {
+  if (!connected()) throw new Error('Bluetooth connection lost.');
+  const current = characteristic;
+  await current.writeValueWithResponse(new TextEncoder().encode(command));
+  if (!connected() || current !== characteristic) throw new Error('Bluetooth connection lost.');
+  $('command').textContent = command;
+}
+$('connect').addEventListener('click', async () => {
+  if (busy) return;
+  busy = true; render();
+  try {
+    if (connected()) {
+      try { await write('OFF'); }
+      finally { device.gatt.disconnect(); reset(); }
+      message('Disconnected.');
+    } else {
+      reset();
+      message('Select Smart Nail in the Bluetooth device chooser.');
+      if (device) device.removeEventListener('gattserverdisconnected', disconnected);
+      device = await navigator.bluetooth.requestDevice({
+        filters: [{name: 'Smart Nail'}, {services: [SERVICE_UUID]}],
+        optionalServices: [SERVICE_UUID]
+      });
+      device.addEventListener('gattserverdisconnected', disconnected);
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      characteristic = await service.getCharacteristic(CHAR_UUID);
+      await write('OFF');
+      message('Ready. OFF command sent.');
+    }
+  } catch (error) {
+    if (device?.gatt?.connected) device.gatt.disconnect();
+    reset();
+    message('Connection error: ' + error.message);
+  } finally { busy = false; render(); }
+});
+async function send(command) {
+  if (busy || !connected()) return;
+  busy = true; render();
+  try { await write(command); message(command + ' command sent.'); }
+  catch (error) { message('Command not confirmed: ' + error.message); }
+  finally { busy = false; render(); }
+}
+$('on').addEventListener('click', () => send('ON'));
+$('off').addEventListener('click', () => send('OFF'));
+if (!navigator.bluetooth) message('Web Bluetooth unavailable. Open this file in Chrome or Edge, or serve it via localhost.');
+render();
+</script>
+</body>
+</html>

@@ -2,6 +2,10 @@
 
 The resin-printed chip sits on the nail. Two Ni200 electrodes generate gas in a Na₂SO₄ reservoir. The gas pushes liquid from the storage channel through the outlet.
 
+## Bench tests
+
+The [electrolyte retention report](tests/electrolyte-retention/README.md) compares free electrolyte, cotton, and PVA cryogel. It includes resistance measurements, a delivery rate estimate, photos, and a time-lapse of electrolyte displacement. The bulk tests used 20% NaCl, while the design above specifies Na₂SO₄.
+
 ## Generate a STEP model
 
 Install the dependencies with `python -m pip install cadquery shapely`, then run these commands from `mechanical/electrolysis_pump/scripts/`.
