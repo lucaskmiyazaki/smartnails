@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Nail — Gesture Control</title>
+<style>
+:root{font-family:system-ui,sans-serif;background:#edf2ef;color:#182a24;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;padding:22px;min-height:100vh;display:grid;place-items:center}
+main{background:#fff;width:min(100%,560px);padding:24px;border-radius:22px;border:1px solid #dbe5df;box-shadow:0 10px 40px #263d3010}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:20px}
+h1{font-size:25px;margin:0;letter-spacing:-.7px}p{font-size:14px;color:#63756c;margin:5px 0 0;line-height:1.45}
+.pill{display:flex;align-items:center;gap:6px;border:1px solid #dce5df;border-radius:40px;padding:7px 10px;font-size:12px;white-space:nowrap}
+.dot{width:8px;height:8px;background:#a0aaa4;border-radius:50%}.dot.active{background:#178657}
+.camera{position:relative;overflow:hidden;border-radius:14px;aspect-ratio:4/3;background:#162720;display:grid;place-items:center;color:#d2e1d8}
+video,canvas{position:absolute;width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+video:not([src]):not(.live){visibility:hidden}canvas{pointer-events:none}
+#placeholder{text-align:center;font-size:14px;padding:20px}#placeholder[hidden]{display:none}
+.statusrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.tile{border:1px solid #dce6df;border-radius:12px;padding:13px;background:#f7faf8;min-width:0}
+.tile small{display:block;font-size:12px;color:#65766d;margin-bottom:5px}.tile strong{display:block;font-size:21px}
+#pump.active{background:#e1f4e8;border-color:#9bceb1;color:#126440}
+.buttons{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+button{min-height:48px;border-radius:11px;border:1px solid #d5e1d8;background:#f0f5f1;font:inherit;font-weight:650;cursor:pointer;color:#244a37;padding:9px}
+button.primary{background:#1c7250;color:#fff;border-color:#1c7250}button.stop{background:#fcebe9;color:#a03730;border-color:#f3d2cf}
+button:disabled{opacity:.45;cursor:not-allowed}button:focus-visible,input:focus-visible{outline:3px solid #72bfa0;outline-offset:3px}
+.settings{border-top:1px solid #e4ebe6;margin-top:20px;padding-top:14px}
+label{font-size:13px;font-weight:600;display:flex;justify-content:space-between;gap:10px}input{width:100%;accent-color:#1c7250}
+.record-controls{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+#record{flex:1;display:flex;align-items:center;justify-content:center;gap:9px;background:#fff;border-color:#d5e1d8}
+.record-dot{width:10px;height:10px;background:#b93635;border-radius:50%}
+#record.recording{background:#fcebe9;color:#a03730;border-color:#f3d2cf}
+#recordingStatus{font-size:12px;color:#63756c;white-space:nowrap;font-variant-numeric:tabular-nums}
+#downloadRecording{display:block;font-size:13px;color:#176d4b;margin-top:9px}#downloadRecording[hidden]{display:none}
+#message{min-height:42px;font-size:13px;margin-top:16px;overflow-wrap:anywhere}
+@media(max-width:400px){main{padding:16px}header{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Smart Nail</h1><p>Touch thumb and index fingertips to activate.</p></div><div class="pill"><span class="dot" id="dot"></span><span id="bleStatus">Disconnected</span></div></header>
+<div class="camera">
+  <div id="placeholder">Camera is off</div>
+  <video id="video" autoplay muted playsinline></video>
+  <canvas id="overlay"></canvas>
+</div>
+<div class="statusrow">
+  <div class="tile"><small>Gesture</small><strong id="gesture">Inactive</strong><p id="distance">—</p></div>
+  <div class="tile" id="pump"><small>Last pump command</small><strong id="command">—</strong><p id="commandNote">Not connected</p></div>
+</div>
+<div class="buttons">
+<button id="connect" class="primary">Connect Bluetooth</button>
+<button id="camera">Start camera</button>
+</div>
+<button id="stop" class="stop" style="width:100%;margin-top:10px" disabled>Stop pump &amp; camera</button>
+<div class="record-controls">
+<button id="record" disabled><span class="record-dot"></span><span id="recordLabel">Start recording</span></button>
+<span id="recordingStatus" aria-live="polite">Video only</span>
+</div>
+<a id="downloadRecording" hidden>Download recording again</a>
+<div class="settings">
+<label for="threshold"><span>Touch sensitivity</span><span id="thresholdValue">20%</span></label>
+<input id="threshold" type="range" min="10" max="40" step="1" value="20">
+<p>Increase if contact is missed; decrease if the pump starts before contact.</p>
+</div>
+<p id="message" role="status" aria-live="polite">Connect your ESP32 and start the camera.</p>
+</main>
+<script type="module">
+const SERVICE = '12345678-1234-1234-1234-123456789abc';
+const CHAR = '12345678-1234-1234-1234-123456789abd';
+const VISION_ROOT='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21';
+const MODEL='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('overlay'), ctx = canvas.getContext('2d');
+let device=null, characteristic=null, connecting=false, cameraLoading=false, cameraEpoch=0;
+let recorder=null, recordStarted=0, recordTimer=0, recordingURL=null;
+let model=null, stream=null, raf=0, lastVideoTime=-1, lastFrame=0, pinching=false, candidateFrames=0;
+let desired='OFF', sent=null, draining=false, pendingDisconnect=false;
+const message=s=>{$('message').textContent=s};
+function connected(){return Boolean(device?.gatt?.connected && characteristic);}
+function render(){
+  const ok=connected();
+  $('dot').classList.toggle('active',ok);
+  $('bleStatus').textContent=ok?'Connected':'Disconnected';
+  $('connect').textContent=ok?'Disconnect':'Connect Bluetooth';
+  $('connect').disabled=connecting||!navigator.bluetooth;
+  $('camera').textContent=cameraLoading?'Loading…':stream?'Stop camera':'Start camera';
+  $('camera').disabled=cameraLoading;
+  $('stop').disabled=!stream&&!cameraLoading&&!ok;
+  const recording=recorder?.state==='recording';
+  $('record').disabled=(!stream||cameraLoading||!window.MediaRecorder||(!recording&&Boolean(recorder)));
+  $('record').classList.toggle('recording',recording);
+  $('recordLabel').textContent=recording?'Stop recording':recorder?'Saving…':'Start recording';
+  $('command').textContent=sent??'—';
+  $('commandNote').textContent=ok?(draining?'Sending…':sent?'Command acknowledged':'Waiting'):'Not connected';
+  $('pump').classList.toggle('active',ok&&sent==='ON');
+}
+function gesture(text,ratio){
+  $('gesture').textContent=text;
+  $('distance').textContent=Number.isFinite(ratio)?Math.round(100*ratio)+'% of palm length':'—';
+}
+function resetGesture(){pinching=false;candidateFrames=0;gesture(stream?'No hand':'Inactive');setDesired('OFF');}
+function setDesired(value){
+  desired=value;
+  if(connected()&&!draining&&desired!==sent) void drain();
+}
+async function drain(){
+  if(draining||!connected())return;
+  draining=true;render();
+  const link=characteristic;
+  try{
+    while(connected()&&characteristic===link&&sent!==desired){
+      const next=desired;
+      await link.writeValueWithResponse(new TextEncoder().encode(next));
+      if(!connected()||characteristic!==link)break;
+      sent=next;render();
+    }
+  }catch(e){
+    message('Bluetooth write failed. Disconnecting: '+e.message);
+    if(device?.gatt?.connected) device.gatt.disconnect();
+    characteristic=null;sent=null;desired='OFF';pinching=false;candidateFrames=0;
+  }finally{
+    draining=false;render();
+    if(connected() && pendingDisconnect){pendingDisconnect=false;device.gatt.disconnect();}
+    else if(connected()&&sent!==desired)void drain();
+  }
+}
+function onDisconnected(e){
+  if(e.target!==device)return;
+  characteristic=null;sent=null;pendingDisconnect=false;desired='OFF';pinching=false;candidateFrames=0;
+  render();message('Bluetooth disconnected. Firmware should switch pump off.');
+}
+$('connect').onclick=async()=>{
+  if(connecting)return;
+  if(connected()){
+    pendingDisconnect=true;
+    stopCamera();
+    if(!draining){pendingDisconnect=false;device.gatt.disconnect();}
+    return;
+  }
+  connecting=true;render();
+  try{
+    if(device)device.removeEventListener('gattserverdisconnected',onDisconnected);
+    device=await navigator.bluetooth.requestDevice({
+      filters:[{name:'Smart Nail'},{services:[SERVICE]}],optionalServices:[SERVICE]});
+    device.addEventListener('gattserverdisconnected',onDisconnected);
+    const server=await device.gatt.connect();
+    const service=await server.getPrimaryService(SERVICE);
+    characteristic=await service.getCharacteristic(CHAR);
+    sent=null;desired='OFF';pinching=false;candidateFrames=0;
+    await drain();
+    if(connected())message('Connected. Start the camera and touch your fingertips.');
+  }catch(e){
+    if(device?.gatt?.connected)device.gatt.disconnect();
+    characteristic=null;sent=null;message('Bluetooth connection failed: '+e.message);
+  }finally{connecting=false;render();}
+};
+function stopRecording(){
+  if(recorder && recorder.state!=='inactive'){
+    recorder.stop();
+    $('recordingStatus').textContent='Saving…';
+    clearInterval(recordTimer);
+    render();
+  }
+}
+function updateRecordingTime(){
+  const seconds=Math.floor((performance.now()-recordStarted)/1000);
+  $('recordingStatus').textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0')+' • REC';
+}
+$('record').onclick=()=>{
+  if(recorder?.state==='recording'){stopRecording();return;}
+  if(recorder||!stream||!window.MediaRecorder)return;
+  try{
+    // Record the camera MediaStream, never the canvas overlay or microphone.
+    const mime=['video/mp4','video/webm;codecs=vp8','video/webm']
+      .find(type=>MediaRecorder.isTypeSupported(type));
+    const raw=new MediaStream(stream.getVideoTracks());
+    const session=new MediaRecorder(raw,mime?{mimeType:mime}:undefined);
+    const chunks=[];
+    let failed=false;
+    session.ondataavailable=e=>{if(e.data.size>0)chunks.push(e.data);};
+    session.onerror=e=>{
+      failed=true;
+      $('recordingStatus').textContent='Recording error';
+      message('Recording failed: '+(e.error?.message||'Unknown error'));
+    };
+    session.onstop=()=>{
+      clearInterval(recordTimer);
+      const type=session.mimeType||chunks[0]?.type||'video/webm';
+      const blob=new Blob(chunks,{type});
+      if(blob.size>0){
+        if(recordingURL)URL.revokeObjectURL(recordingURL);
+        recordingURL=URL.createObjectURL(blob);
+        const link=$('downloadRecording');
+        const ext=type.includes('mp4')?'mp4':'webm';
+        link.href=recordingURL;
+        link.download='smart-nail-'+new Date().toISOString().replace(/[:.]/g,'-')+'.'+ext;
+        link.textContent=failed?'Download partial recording':'Download recording again';
+        link.hidden=false;
+        if(!failed)link.click();
+        $('recordingStatus').textContent=failed?'Partial video available':'Video ready';
+      }else $('recordingStatus').textContent='No video captured';
+      if(recorder===session)recorder=null;
+      render();
+    };
+    recorder=session;
+    session.start(1000);
+    recordStarted=performance.now();
+    updateRecordingTime();
+    recordTimer=setInterval(updateRecordingTime,250);
+    render();
+  }catch(e){
+    recorder=null;clearInterval(recordTimer);
+    $('recordingStatus').textContent='Recording error';
+    message('Could not record video: '+e.message);render();
+  }
+};
+function stopCamera(){
+  stopRecording();
+  ++cameraEpoch;
+  cancelAnimationFrame(raf);raf=0;
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=null;video.srcObject=null;video.classList.remove('live');
+  $('placeholder').hidden=false;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  resetGesture();render();
+}
+$('camera').onclick=async()=>{
+  if(stream){stopCamera();message('Camera stopped. OFF requested.');return;}
+  if(cameraLoading)return;
+  if(!navigator.mediaDevices?.getUserMedia){message('Camera unavailable. Open in Chrome or Edge via localhost.');return;}
+  const epoch=++cameraEpoch;
+  cameraLoading=true;render();message('Loading hand tracking model…');
+  try{
+    if(!model){
+      const {FilesetResolver,HandLandmarker}=await import(VISION_ROOT+'/vision_bundle.mjs');
+      const files=await FilesetResolver.forVisionTasks(VISION_ROOT+'/wasm');
+      model=await HandLandmarker.createFromOptions(files,{
+        baseOptions:{modelAssetPath:MODEL,delegate:'CPU'},runningMode:'VIDEO',numHands:1,
+        minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6
+      });
+    }
+    if(epoch!==cameraEpoch||document.hidden)return;
+    const newStream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:'user'},audio:false});
+    if(epoch!==cameraEpoch||document.hidden){newStream.getTracks().forEach(t=>t.stop());return;}
+    stream=newStream;
+    stream.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(stream===newStream){stopCamera();message('Camera disconnected. OFF requested.');}}));
+    video.srcObject=stream;await video.play();
+    if(epoch!==cameraEpoch||stream!==newStream)return;
+    video.classList.add('live');$('placeholder').hidden=true;
+    lastVideoTime=-1;lastFrame=performance.now();resetGesture();
+    message('Camera ready. Show one hand to the camera.');
+    raf=requestAnimationFrame(track);
+  }catch(e){stopCamera();message('Camera or model error: '+e.message);}
+  finally{cameraLoading=false;render();}
+};
+const edges=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+function distance(a,b,w,h){return Math.hypot((a.x-b.x)*w,(a.y-b.y)*h);}
+function measure(points,w,h){
+  const palm=distance(points[0],points[9],w,h);
+  return palm>12?distance(points[4],points[8],w,h)/palm:Infinity;
+}
+function updatePinch(ratio,threshold){
+  if(!Number.isFinite(ratio)){pinching=false;candidateFrames=0;return false;}
+  if(pinching){if(ratio>threshold*1.15){pinching=false;candidateFrames=0;}}
+  else if(ratio<=threshold){if(++candidateFrames>=2)pinching=true;}
+  else candidateFrames=0;
+  return pinching;
+}
+function draw(points){
+  const w=canvas.width,h=canvas.height;
+  ctx.clearRect(0,0,w,h);
+  if(!points)return;
+  ctx.lineWidth=2;ctx.strokeStyle='#a6e5c1';
+  for(const [a,b] of edges){ctx.beginPath();ctx.moveTo(points[a].x*w,points[a].y*h);ctx.lineTo(points[b].x*w,points[b].y*h);ctx.stroke();}
+  points.forEach((p,i)=>{ctx.fillStyle=i===4||i===8?(pinching?'#32f989':'#ffe39d'):'#c8f3dc';ctx.beginPath();ctx.arc(p.x*w,p.y*h,i===4||i===8?7:3,0,Math.PI*2);ctx.fill();});
+  ctx.strokeStyle=pinching?'#32f989':'#ffe39d';ctx.lineWidth=4;
+  ctx.beginPath();ctx.moveTo(points[4].x*w,points[4].y*h);ctx.lineTo(points[8].x*w,points[8].y*h);ctx.stroke();
+}
+function track(now){
+  if(!stream||document.hidden)return;
+  try{
+    if(video.readyState>=2&&video.currentTime!==lastVideoTime){
+      lastVideoTime=video.currentTime;
+      if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){canvas.width=video.videoWidth;canvas.height=video.videoHeight;}
+      const result=model.detectForVideo(video,now);
+      lastFrame=performance.now();
+      const points=result.landmarks?.[0];
+      if(points){
+        const ratio=measure(points,canvas.width,canvas.height);
+        const active=updatePinch(ratio,Number($('threshold').value)/100);
+        gesture(active?'Touching':'Open',ratio);
+        setDesired(active?'ON':'OFF');
+      }else resetGesture();
+      draw(points);
+    }
+    raf=requestAnimationFrame(track);
+  }catch(e){stopCamera();message('Tracking stopped. OFF requested: '+e.message);}
+}
+$('threshold').oninput=()=>{$('thresholdValue').textContent=$('threshold').value+'%';resetGesture();};
+$('stop').onclick=()=>{stopCamera();message('Stopped. OFF requested.');};
+setInterval(()=>{if(stream&&performance.now()-lastFrame>500){resetGesture();ctx.clearRect(0,0,canvas.width,canvas.height);}},100);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopCamera();if(device?.gatt?.connected)device.gatt.disconnect();}});
+window.addEventListener('pagehide',()=>{stopCamera();if(device?.gatt?.connected)device.gatt.disconnect();});
+if(!navigator.bluetooth)message('Web Bluetooth unavailable. Open this file in Chrome or Edge via localhost.');
+render();
+</script>
+</body>
+</html>
