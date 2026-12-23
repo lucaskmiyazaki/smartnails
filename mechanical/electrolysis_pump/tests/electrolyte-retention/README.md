@@ -159,3 +159,4 @@ In the unfilled electrolysis chamber, generated gas accumulated in an unintended
 
 *Observed PVA shrinkage, leaving visible gaps between the gel and chamber walls.*
 
+> **Safety note:** These are bench-test observations, not validation for wearable use. Aqueous NaCl electrolysis can generate chlorine and other reactive chlorine species as well as hydrogen; the generated gas should not be assumed to be air or hydrogen alone. A safer electrolyte and gas/pressure safety assessment are needed before further powered optimization or use on a person or animal. See [OpenStax: Electrolysis](https://openstax.org/books/chemistry/pages/17-7-electrolysis).
