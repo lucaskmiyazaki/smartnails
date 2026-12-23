@@ -1,5 +1,7 @@
 # Nail
 
+[View the Nail demo video (MP4, 32.3 MiB)](media/nail-demo.mp4)
+
 ## Structure
 
 ```
